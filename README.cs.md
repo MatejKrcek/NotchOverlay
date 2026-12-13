@@ -133,15 +133,22 @@ login vypnutý).
   resizovatelné, pamatuje si velikost i sekci) — island on/off,
   velikost islandu (0.7–1.5×), velikost panelu (0.8–1.6×, rozbalený seznam),
   zvuky, tokeny a/nebo odhad spendu per session, kvóta v liště, druhá řádka
-  hlavičky (Codex limit z lokálních session dat / Fable 5 limit / rotace účtů),
+  hlavičky (Codex limit / Fable 5 limit / rotace účtů),
   Claude účty s využitím 5h, týdenního a Fable limitu, Codex/Gemini se
   sign in/out, Open at login a Quit.
 - **Indikace neaktuální kvóty** — appka čte OAuth token Claude Code a sama ho
   nikdy neobnovuje (refresh tokeny rotují). Když token prošel, hodnoty se
   ukazují jako `~12%` s poznámkou „stale" a Keychain se čte každých 30 s,
   dokud si ho Claude Code neobnoví.
-- **Codex** — limit okna hlásí jen při přihlášení ChatGPT plánem; u API klíče
-  to hlavička řekne místo „no data".
+- **Menu bar** — v General → Menu bar zapni **5h session in menu bar**.
+  V **Provider** vyber Claude (výchozí) nebo Codex. Ve **Style** zvol využití
+  v procentech nebo čas resetu. Volba se uloží a platí jen pro údaj vedle hodin.
+- **Codex** — v Accounts uvidíš aktuální přihlášení, plán a dostupné 5hodinové
+  a týdenní limity. Přihlášení a odhlášení probíhá přes Codex CLI v Terminálu.
+  NotchOverlay se na účet a limity ptá přes [`codex app-server`](https://developers.openai.com/codex/app-server/).
+  U starších instalací může použít poslední lokální údaj ze session (označený `~` v menu
+  baru). U API klíče nebo plánu bez 5hodinového okna uvidíš vedle hodin
+  pomlčku. Kliknutím na ni zobrazíš důvod.
 - **Počasí na ploše** (Nastavení → Weather, defaultně vypnuté) — sníh,
   podzimní listí, déšť nebo třešňový květ přes celou obrazovku, kreslené přes
   Metal v průhledném overlayi, který propouští kliky:
@@ -191,10 +198,10 @@ Máš víc Claude účtů a k tomu Codex? Když jeden narazí na limit, pracuje�
   limitu se Claude Code vrátí na účet s vyšší prioritou.
 - Nový účet používají nové Claude Code sessions. Běžící sessions restartuj.
 - Second line → **Account rotation** ukáže v islandu všechny účty najednou.
-- Nastavení → Accounts ukáže každý účet s využitím 5h, týdenního a Fable limitu.
-  Účet, ze kterého Claude Code právě čerpá, má štítek **IN USE** - jeho využití
-  vidíš v menu baru a vedle notche. Island ukáže účty pod agenty. Vypnuté
-  **Show all accounts** = jen účet, který se právě používá.
+- Nastavení → Accounts ukáže každý Claude účet s využitím 5h, týdenního a Fable limitu.
+  Účet, ze kterého Claude Code právě čerpá, má štítek **IN USE**. Jeho využití
+  vidíš vedle notche a při volbě Claude i v menu baru. Island ukáže účty pod agenty.
+  Po vypnutí **Show all accounts** uvidíš jen aktivní účet Claude.
 
 ## Zdroje dat
 

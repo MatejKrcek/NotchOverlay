@@ -134,15 +134,23 @@ until your next login, or until you open it again if Open at login is off).
   option; resizable, remembers its size and section) — island on/off,
   island size (0.7–1.5×), panel size (0.8–1.6×, the expanded list), sounds,
   per-session tokens and/or spend estimate, quota in the bar, header second
-  line (Codex limit from local session data / Fable 5 limit / account rotation),
+  line (Codex limit / Fable 5 limit / account rotation),
   Claude accounts with their 5-hour, weekly and Fable usage, Codex/Gemini
   sign in/out, Open at login, and Quit.
 - **Stale quota indicator** — the app reads the Claude Code OAuth token and
   never refreshes it itself (refresh tokens rotate). When that token expires,
   values are shown as `~12%` with a "stale" note and the Keychain is re-read
   every 30 s until Claude Code refreshes it.
-- **Codex** — limit windows are only reported when Codex is signed in with a
-  ChatGPT plan; with an API key login the header says so instead of "no data".
+- **Menu bar** — in General → Menu bar, enable **5h session in menu bar**.
+  Under **Provider**, choose Claude (default) or Codex. Use **Style** to show
+  usage as a percentage or the reset time. The app remembers your choice.
+  It only affects the item next to the clock.
+- **Codex** — Accounts shows the current login, plan and available 5-hour
+  and weekly limits. Sign in or out through Codex CLI in Terminal.
+  NotchOverlay reads the account and limits through [`codex app-server`](https://developers.openai.com/codex/app-server/).
+  On older installations it can use the latest local session reading (marked
+  with `~` in the menu bar). For API keys or plans without a 5-hour window,
+  click the dash next to the clock to see why usage is unavailable.
 - **Weather on the desktop** (Settings → Weather, off by default) — snow,
   autumn leaves, rain or cherry blossom over the whole screen, drawn with
   Metal in a click-through overlay:
@@ -195,10 +203,11 @@ Got more than one Claude account, plus Codex? Keep working when one hits its lim
 - New Claude Code sessions use the new account. Restart sessions that were
   already running.
 - Second line → **Account rotation** shows every account at a glance in the island.
-- Settings → Accounts lists every account with its 5-hour, weekly and Fable
-  usage. The account Claude Code uses now is marked **IN USE**; its usage is the
-  one in the menu bar and next to the notch. The island shows the accounts under
-  your agents. **Show all accounts** off = only the account in use.
+- Settings → Accounts lists every Claude account with its 5-hour, weekly and Fable
+  usage. The account Claude Code uses now is marked **IN USE**. Its usage
+  appears next to the notch and in the menu bar when Claude is selected.
+  The island shows the accounts under your agents. Turn off **Show all accounts**
+  to see only the active Claude account.
 
 ## Data sources
 

@@ -82,6 +82,13 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private static let minSize = NSSize(width: 700, height: 480)
     private let sidebarWidth: CGFloat = 200
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        // Návrat z přihlášení v Terminálu, včetně účtů uložených v Keychainu.
+        if showingAccounts { CodexQuota.refresh(force: true) }
+    }
+
+    var showingAccounts: Bool { pane == .accounts && window?.isVisible == true }
+
     func present() {
         if window == nil {
             let w = NSWindow(
@@ -232,8 +239,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
         f.group("Menu bar")
         menuBarSwitch = f.switchRow("5h session in menu bar",
-                                    detail: "Usage of the account Claude Code uses now, next to the clock.",
+                                    detail: "Show usage or reset time next to the clock.",
                                     target: self, action: #selector(toggleMenuBar(_:)))
+        f.row("Provider", detail: "Use the current login for this provider.",
+              control: f.popup(items: [("Claude", true), ("Codex", true)],
+                               selected: Display.menuBarProvider == .codex ? 1 : 0,
+                               target: self, action: #selector(menuBarProviderChanged(_:))))
         f.row("Style", detail: "Choosing a style also turns the item on.",
               control: f.popup(items: [("Usage %", true), ("Reset time", true)],
                                selected: ["pct", "reset"].firstIndex(of: Display.menuBarFiveHourStyle) ?? 0,
@@ -310,7 +321,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         }
         for r in rows {
             let detail = r.active
-                ? "In use now. Shown in the menu bar and next to the notch."
+                ? "In use by Claude Code."
                 : "Saved for rotation."
             f.row(r.label, detail: detail,
                   icon: AccountBadge.image(size: 22, active: r.active),
@@ -345,13 +356,24 @@ final class MainWindowController: NSObject, NSWindowDelegate {
               detailColor: claudeExpired ? .systemOrange : claudeIn ? .systemGreen : nil)
         f.endGroup()
 
+        f.group("Codex")
+        CodexQuota.refresh()
+        if let codex = CodexQuota.current {
+            let name = codex.email ?? "Codex CLI"
+            let detail = [codex.plan?.capitalized, codex.status].compactMap { $0 }.joined(separator: " · ")
+            let button = f.button(codex.signedIn ? "Sign out" : "Sign in…", target: self,
+                                  action: codex.signedIn ? #selector(signOutCodex(_:)) : #selector(signInCodex(_:)))
+            f.row(name, detail: detail, control: codex.login == .notInstalled ? nil : button,
+                  detailColor: codex.signedIn ? .systemGreen : nil, tooltip: name)
+            if let q = codex.quota, q.fiveHour != nil || q.sevenDay != nil {
+                f.row("Usage", detail: "Time until each limit resets.", control: SettingsForm.usageView(q))
+            }
+        } else {
+            f.row("Codex CLI", detail: "Checking…")
+        }
+        f.endGroup()
+
         f.group("Other agents")
-        let codex = Providers.codex()
-        f.row("Codex CLI", detail: codex.label.capitalizedFirst,
-              control: !codex.installed ? nil
-                : f.button(codex.signedIn ? "Sign out" : "Sign in…", target: self,
-                           action: codex.signedIn ? #selector(signOutCodex(_:)) : #selector(signInCodex(_:))),
-              detailColor: codex.signedIn ? .systemGreen : nil)
         let gemini = Providers.gemini()
         f.row("Gemini CLI", detail: gemini.label.capitalizedFirst,
               control: !gemini.installed ? nil
@@ -627,11 +649,17 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     @objc private func secondLineChanged(_ sender: NSPopUpButton) {
         Display.headerSecondLine = ["none", "codex", "fable", "gemini", "rotation"][max(0, sender.indexOfSelectedItem)]
+        if ["codex", "rotation"].contains(Display.headerSecondLine) { CodexQuota.refresh() }
         onSizeChange?()
     }
 
     @objc private func toggleMenuBar(_ sender: NSSwitch) {
         Display.menuBarFiveHour = sender.state == .on ? Display.menuBarFiveHourStyle : "off"
+        MenuBarController.shared.applyMode()
+    }
+
+    @objc private func menuBarProviderChanged(_ sender: NSPopUpButton) {
+        Display.menuBarProvider = sender.indexOfSelectedItem == 1 ? .codex : .claude
         MenuBarController.shared.applyMode()
     }
 
@@ -670,7 +698,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func signInCodex(_ sender: NSButton) {
-        if let cmd = Providers.codex().loginCommand { Providers.openLogin(command: cmd) }
+        Providers.openTerminal(command: Providers.codexCommand + " login")
     }
 
     @objc private func signInGemini(_ sender: NSButton) {
@@ -683,8 +711,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func signOutCodex(_ sender: NSButton) {
-        Providers.signOutCodex()
-        refresh()
+        Providers.openTerminal(command: Providers.codexCommand + " logout")
     }
 
     @objc private func signOutGemini(_ sender: NSButton) {
@@ -972,6 +999,10 @@ private final class SettingsForm {
             l.frame.size = NSSize(width: 200, height: 16)
             return l
         }
+        return usageView(q, active: r.active, tooltip: r.tooltip)
+    }
+
+    static func usageView(_ q: QuotaStatus, active: Bool = true, tooltip: String? = nil) -> NSView {
         let windows: [(String, QuotaWindow?)] = [("5h", q.fiveHour), ("Week", q.sevenDay),
                                                  ("Opus", q.sevenDayOpus), ("Fable", q.sevenDayFable)]
         let lines = windows.compactMap { name, w in w.map { (name, $0) } }
@@ -979,7 +1010,7 @@ private final class SettingsForm {
         let nameW: CGFloat = 40, barW: CGFloat = 96, pctW: CGFloat = 38, resetW: CGFloat = 54
         let width = nameW + 6 + barW + 8 + pctW + 8 + resetW
         let box = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: CGFloat(lines.count) * lineH))
-        box.toolTip = r.tooltip
+        box.toolTip = tooltip
         let threshold = RotationPrefs.threshold
         for (i, (name, w)) in lines.enumerated() {
             let y = CGFloat(i) * lineH
@@ -1001,13 +1032,13 @@ private final class SettingsForm {
             fill.wantsLayer = true
             fill.layer?.cornerRadius = 2.5
             fill.layer?.backgroundColor = (hot ? NSColor.systemOrange
-                : r.active ? AccountBadge.tint : NSColor.secondaryLabelColor).cgColor
+                : active ? AccountBadge.tint : NSColor.secondaryLabelColor).cgColor
             track.addSubview(fill)
             box.addSubview(track)
 
             let p = NSTextField(labelWithString: "\(pct)%")
-            p.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: r.active || hot ? .semibold : .regular)
-            p.textColor = hot ? .systemOrange : r.active ? .labelColor : .secondaryLabelColor
+            p.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: active || hot ? .semibold : .regular)
+            p.textColor = hot ? .systemOrange : active ? .labelColor : .secondaryLabelColor
             p.alignment = .right
             p.frame = NSRect(x: nameW + 6 + barW + 8, y: y, width: pctW, height: 15)
             box.addSubview(p)

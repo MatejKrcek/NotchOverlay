@@ -14,7 +14,10 @@ final class RotationWindowController: NSObject, NSWindowDelegate {
     private let margin: CGFloat = 20
     private let rowH: CGFloat = 34
 
+    var isVisible: Bool { window?.isVisible == true }
+
     func present() {
+        CodexQuota.refresh()
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -121,7 +124,7 @@ final class RotationWindowController: NSObject, NSWindowDelegate {
                 bx -= 4
             }
             if isCodex {
-                button("Open", 60, #selector(openCodex(_:)), enabled: Providers.codex().signedIn,
+                button("Open", 60, #selector(openCodex(_:)), enabled: CodexQuota.current?.signedIn == true,
                        tip: "Open Codex in Terminal, in the folder of your latest session.")
             } else {
                 button("Remove", 70, #selector(removeAccount(_:)),
@@ -234,5 +237,8 @@ final class RotationWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    @objc private func refreshNow(_ sender: NSButton) { AccountRotation.shared.manualRefresh() }
+    @objc private func refreshNow(_ sender: NSButton) {
+        CodexQuota.refresh(force: true)
+        AccountRotation.shared.manualRefresh()
+    }
 }

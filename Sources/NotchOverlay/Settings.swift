@@ -23,11 +23,17 @@ enum Display {
         set { UserDefaults.standard.set(!newValue, forKey: "hideQuotaBar") }
     }
     /// Druhá řádka pod hlavičkou expandovaného panelu:
-    /// "none" / "codex" (lokální session soubory) / "fable" (Fable 5 limit) / "gemini" (zatím nemá zdroj).
+    /// "none" / "codex" / "fable" (Fable 5 limit) / "gemini" (zatím nemá zdroj).
     static var headerSecondLine: String {
         get { UserDefaults.standard.string(forKey: "headerSecondLine") ?? "none" }
         set { UserDefaults.standard.set(newValue, forKey: "headerSecondLine") }
     }
+    enum MenuBarProvider: String { case claude, codex }
+    static var menuBarProvider: MenuBarProvider {
+        get { MenuBarProvider(rawValue: UserDefaults.standard.string(forKey: "menuBarProvider") ?? "") ?? .claude }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "menuBarProvider") }
+    }
+
     /// 5h session v pravé části menu baru:
     /// "off" / "pct" (využití, např. „5h 16%") / "reset" (čas resetu, např. „17:30").
     static var menuBarFiveHour: String {
@@ -46,7 +52,7 @@ enum Display {
 }
 
 /// Paid: účty CLI agentů. Přihlášení deleguje na CLI (codex login, gemini) —
-/// appka jen detekuje stav z jejich config souborů a otevře Terminál.
+/// appka otevře Terminál.
 struct ProviderStatus {
     let name: String
     let installed: Bool
@@ -73,28 +79,10 @@ enum Providers {
             .contains { exists($0 + name) }
     }
 
-    static func codex() -> ProviderStatus {
-        ProviderStatus(
-            name: "Codex CLI",
-            installed: binaryInstalled("codex") || exists("~/.codex"),
-            signedIn: exists("~/.codex/auth.json"),
-            loginCommand: "codex login",
-            detail: codexAuthMode() == "apikey" ? "API key" : nil
-        )
-    }
-
-    /// `auth_mode` z ~/.codex/auth.json: "apikey" (pay-per-token, žádná limit
-    /// okna) nebo "chatgpt" (plán s 5h/týdenními limity). nil = nepřihlášen.
-    static func codexAuthMode() -> String? {
-        let path = NSString(string: "~/.codex/auth.json").expandingTildeInPath
-        guard let data = FileManager.default.contents(atPath: path),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        if let mode = obj["auth_mode"] as? String { return mode.lowercased() }
-        // starší auth.json bez auth_mode: klíč = apikey, tokeny = chatgpt
-        if obj["OPENAI_API_KEY"] != nil { return "apikey" }
-        if obj["tokens"] != nil { return "chatgpt" }
-        return nil
+    /// Stejná instalace a CODEX_HOME jako při čtení účtu, i když má Terminal jiný PATH.
+    static var codexCommand: String {
+        func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        return "CODEX_HOME=" + quote(CodexQuota.home.path) + " " + quote(CodexCLI.executable?.path ?? "codex")
     }
 
     static func gemini() -> ProviderStatus {
@@ -104,12 +92,6 @@ enum Providers {
             signedIn: exists("~/.gemini/oauth_creds.json"),
             loginCommand: "gemini"
         )
-    }
-
-    /// Codex logout = smazání auth.json (totéž co `codex logout`).
-    static func signOutCodex() {
-        try? FileManager.default.removeItem(
-            atPath: NSString(string: "~/.codex/auth.json").expandingTildeInPath)
     }
 
     /// Gemini logout = smazání oauth credentials.

@@ -654,12 +654,13 @@ final class AccountRotation {
     }
 
     func codexAvailable() -> Bool {
-        guard Providers.codex().signedIn else { return false }
-        if case .window(let pct, let resets) = CodexQuota.latest(), pct >= RotationPrefs.threshold {
-            if let r = resets, r <= Date() { return true }
-            return false
-        }
-        return true
+        guard let codex = CodexQuota.current, codex.signedIn else { return false }
+        guard let q = codex.quota else { return true }
+        return !Self.exhaustion(q, threshold: RotationPrefs.threshold).out
+    }
+
+    func codexChanged() {
+        if RotationPrefs.enabled { decide() }
     }
 
     private func decide() {
@@ -684,6 +685,8 @@ final class AccountRotation {
         var target: String?
         for key in RotationPrefs.order {
             if key == RotationPrefs.codexKey {
+                // Dokud nedoběhne první dotaz, nehlásit vyčerpání všech účtů.
+                guard CodexQuota.current != nil else { CodexQuota.refresh(); return }
                 if codexAvailable() { target = key; break }
                 continue
             }
@@ -851,9 +854,9 @@ final class AccountRotation {
     // MARK: Codex + upozornění
 
     func openCodex() {
-        var cmd = "codex"
+        var cmd = Providers.codexCommand
         if let cwd = latestCwd?(), FileManager.default.fileExists(atPath: cwd) {
-            cmd = "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && codex"
+            cmd = "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && " + cmd
         }
         Providers.openTerminal(command: cmd)
     }
@@ -863,7 +866,9 @@ final class AccountRotation {
         for h in health.values {
             if case .ok(let q, _) = h, let u = Self.exhaustion(q, threshold: RotationPrefs.threshold).until { dates.append(u) }
         }
-        if case .window(_, let r?) = CodexQuota.latest() { dates.append(r) }
+        if let q = CodexQuota.current?.quota, let reset = Self.exhaustion(q, threshold: RotationPrefs.threshold).until {
+            dates.append(reset)
+        }
         guard let next = dates.filter({ $0 > Date() }).min() else { return "unknown" }
         return "in \(remainingString(until: next))"
     }
@@ -905,19 +910,16 @@ final class AccountRotation {
     }
 
     func codexStatusText() -> (text: String, warning: Bool) {
-        let p = Providers.codex()
-        guard p.installed else { return ("not installed", true) }
-        guard p.signedIn else { return ("not signed in - run codex login", true) }
-        switch CodexQuota.latest() {
-        case .window(let pct, let r):
-            var s = "5h \(pct)%"
-            let out = !codexAvailable()
-            if out { s += r.map { " · out, resets in \(remainingString(until: $0))" } ?? " · out" }
-            return (s, out)
-        case .planOnly(let plan): return ("\(plan) plan · no limit windows", false)
-        case .apiKey: return ("API key · pay per token", false)
-        case nil: return ("signed in · no usage data yet", false)
+        guard let snapshot = CodexQuota.current else { return ("checking…", false) }
+        guard let q = snapshot.quota, q.fiveHour != nil || q.sevenDay != nil else {
+            return (snapshot.status, !snapshot.signedIn)
         }
+        var parts: [String] = []
+        if let f = q.fiveHour { parts.append("5h \(f.pct)%") }
+        if let w = q.sevenDay { parts.append("week \(w.pct)%") }
+        let ex = Self.exhaustion(q, threshold: RotationPrefs.threshold)
+        if ex.out { parts.append(ex.until.map { "out, resets in \(remainingString(until: $0))" } ?? "out") }
+        return (parts.joined(separator: " · "), ex.out)
     }
 
     /// Jedna řádka do islandu: „▸ work 40% · personal out 2h · codex 12%".
@@ -929,7 +931,7 @@ final class AccountRotation {
             let mark = isTarget ? "▸" : ""
             if key == RotationPrefs.codexKey {
                 var s = "\(mark)codex"
-                if case .window(let pct, _) = CodexQuota.latest() { s += " \(pct)%" }
+                if let pct = CodexQuota.current?.quota?.fiveHour?.pct { s += " \(pct)%" }
                 parts.append(s)
                 continue
             }

@@ -14,6 +14,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         LaunchAtLogin.repairPathIfNeeded()
 
+        CodexQuota.onChange = { [weak self] in
+            MenuBarController.shared.render()
+            AccountRotation.shared.codexChanged()
+            self?.island.contentChanged()
+            MainWindowController.shared.accountsChanged()
+            RotationWindowController.shared.refresh()
+        }
+        refreshCodexIfNeeded()
+        let codexTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            self?.refreshCodexIfNeeded()
+        }
+        codexTimer.tolerance = 3
+
         island.setUp()
         MenuBarController.shared.start()
         WeatherController.shared.start()
@@ -137,6 +150,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // LaunchAgent startuje s --agent (bez okna); ruční spuštění okno ukáže.
         if !CommandLine.arguments.contains("--agent") {
             MainWindowController.shared.present()
+        }
+    }
+
+    private func refreshCodexIfNeeded() {
+        if (Display.menuBarProvider == .codex && Display.menuBarFiveHour != "off")
+            || Display.headerSecondLine == "codex" || Display.headerSecondLine == "rotation"
+            || RotationPrefs.enabled || MainWindowController.shared.showingAccounts
+            || RotationWindowController.shared.isVisible {
+            CodexQuota.refresh()
         }
     }
 

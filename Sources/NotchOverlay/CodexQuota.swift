@@ -1,89 +1,134 @@
 import Foundation
 
-/// Paid: limity Codexu čtené lokálně z rollout souborů ~/.codex/sessions —
-/// token_count eventy nesou rate_limits.primary (used_percent, resets_at).
-/// Plány bez oken (business/kredity) mají primary null — pak aspoň plan_type.
-/// Žádné API; jen tail nejnovějšího souboru, cache 60 s.
 enum CodexQuota {
-    enum Info {
-        case window(pct: Int, resetsAt: Date?)
-        case planOnly(String)   // plán bez limit oken, např. "business"
-        /// Přihlášení API klíčem — Codex nehlásí žádná okna (rate_limits je vždy null).
-        case apiKey
-    }
+    struct Snapshot: Equatable {
+        enum Login { case notInstalled, signedOut, apiKey, account }
+        var login: Login = .account
+        var email: String?
+        var plan: String?
+        var quota: QuotaStatus?
+        var local = false
 
-    private static var cached: Info??
-    private static var cachedAt = Date.distantPast
+        static let signedOut = Snapshot(login: .signedOut)
+        static let apiKey = Snapshot(login: .apiKey)
+        var signedIn: Bool { login == .apiKey || login == .account }
 
-    static func latest() -> Info? {
-        if Date().timeIntervalSince(cachedAt) < 60, let c = cached { return c }
-        let value = read()
-        cached = value
-        cachedAt = Date()
-        return value
-    }
-
-    private static func read() -> Info? {
-        // Nejdřív zkusit reálná okna ze session souborů; když žádná nejsou a
-        // uživatel je přihlášený API klíčem, je to očekávané — říct to místo „no data".
-        if let fromSessions = readSessions() { return fromSessions }
-        return Providers.codexAuthMode() == "apikey" ? .apiKey : nil
-    }
-
-    private static func readSessions() -> Info? {
-        let root = NSString(string: "~/.codex/sessions").expandingTildeInPath
-        let fm = FileManager.default
-        guard let en = fm.enumerator(atPath: root) else { return nil }
-        var newest: (path: String, mtime: Date)?
-        for case let rel as String in en where rel.hasSuffix(".jsonl") {
-            let path = (root as NSString).appendingPathComponent(rel)
-            guard let attrs = try? fm.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date else { continue }
-            if newest == nil || mtime > newest!.mtime { newest = (path, mtime) }
+        var status: String {
+            switch login {
+            case .notInstalled: return "Codex is not installed"
+            case .signedOut: return "Not signed in"
+            case .apiKey: return "API key · no 5-hour limit"
+            case .account:
+                if quota == nil { return "Usage unavailable" }
+                if quota?.fiveHour == nil { return "No active 5-hour window" }
+                return local ? "Last reported usage" : "Signed in"
+            }
         }
-        guard let newest, let fh = FileHandle(forReadingAtPath: newest.path) else { return nil }
+
+        /// App server používá camelCase, lokální session snake_case. Některé plány
+        /// mají jen týdenní okno — neurčovat délku jen podle pořadí.
+        mutating func apply(_ limits: [String: Any]) {
+            if let id = limits["limitId"] as? String ?? limits["limit_id"] as? String, id != "codex" { return }
+            plan = limits["planType"] as? String ?? limits["plan_type"] as? String ?? plan
+            var q = QuotaStatus()
+            for (key, fallback) in [("primary", 300), ("secondary", 10080)] {
+                guard let w = limits[key] as? [String: Any],
+                      let used = (w["usedPercent"] ?? w["used_percent"]) as? Double, used.isFinite else { continue }
+                let seconds = (w["resetsAt"] ?? w["resets_at"]) as? Double
+                let reset = seconds.map(Date.init(timeIntervalSince1970:))
+                if let reset, reset <= Date() { continue }
+                let window = QuotaWindow(pct: Int(min(100, max(0, used.rounded()))), resetsAt: reset)
+                switch (w["windowDurationMins"] ?? w["window_minutes"]) as? Int ?? fallback {
+                case 300: q.fiveHour = window
+                case 10080: q.sevenDay = window
+                default: break
+                }
+            }
+            quota = q
+        }
+    }
+
+    static var home: URL {
+        if let path = ProcessInfo.processInfo.environment["CODEX_HOME"], path.hasPrefix("/") {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+    }
+
+    // Stav UI na hlavním vlákně. Jeden dotaz sdílí menu bar, účty, island i rotace.
+    private(set) static var current: Snapshot?
+    static var onChange: (() -> Void)?
+    private static var loading = false
+    private static var lastRead = Date.distantPast
+    private static var lastLoginChange: Date?
+
+    static func refresh(force: Bool = false) {
+        guard !loading else { return }
+        let auth = home.appendingPathComponent("auth.json")
+        let modified = (try? auth.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let changed = modified != lastLoginChange
+        guard force || changed || Date().timeIntervalSince(lastRead) >= 60 else { return }
+        loading = true
+        lastLoginChange = modified
+        if changed, current != nil {
+            current = nil
+            // refresh se může volat při stavbě okna, nepřestavovat ho rekurzivně.
+            DispatchQueue.main.async { onChange?() }
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let cli = CodexCLI.executable
+            let snapshot = cli.flatMap(CodexCLI.read) ?? localSnapshot(auth: auth, modified: modified, installed: cli != nil)
+            DispatchQueue.main.async {
+                loading = false
+                // Uživatel se mohl odhlásit nebo změnit účet během síťového dotazu.
+                let latest = home.appendingPathComponent("auth.json")
+                let date = (try? latest.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                guard date == modified else { refresh(); return }
+                lastRead = Date()
+                guard current != snapshot else { return }
+                current = snapshot
+                onChange?()
+            }
+        }
+    }
+
+    /// Starší instalace bez app-serveru. Nikdy nepoužít data relace starší než
+    /// aktuální přihlášení ani přebít explicitní odhlášení vrácené z CLI.
+    static func localSnapshot(auth: URL, modified: Date?, installed: Bool) -> Snapshot {
+        guard let modified, let data = try? Data(contentsOf: auth),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return installed ? .signedOut : Snapshot(login: .notInstalled)
+        }
+        let mode = (obj["auth_mode"] as? String)?.lowercased()
+        if mode == "apikey" || (mode == nil && obj["OPENAI_API_KEY"] is String) { return .apiKey }
+        guard mode == "chatgpt" || obj["tokens"] is [String: Any] else { return .signedOut }
+        var snapshot = Snapshot(local: true)
+        let root = auth.deletingLastPathComponent().appendingPathComponent("sessions")
+        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return snapshot }
+        var newest: URL?
+        var since = modified
+        for case let file as URL in files where file.pathExtension == "jsonl" {
+            guard let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  date >= since else { continue }
+            newest = file
+            since = date
+        }
+        guard let newest, let fh = try? FileHandle(forReadingFrom: newest) else { return snapshot }
         defer { try? fh.close() }
         let size = (try? fh.seekToEnd()) ?? 0
         let tail: UInt64 = 256 * 1024
         try? fh.seek(toOffset: size > tail ? size - tail : 0)
-        guard let data = try? fh.readToEnd(),
-              let text = String(data: data, encoding: .utf8) else { return nil }
-
-        var planType: String?
-        for line in text.split(separator: "\n").reversed() where line.contains("\"rate_limits\"") {
-            guard let d = line.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        guard let data = try? fh.readToEnd() else { return snapshot }
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n").reversed()
+            where line.contains("\"rate_limits\"") {
+            guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let limits = ((event["payload"] as? [String: Any]) ?? event)["rate_limits"] as? [String: Any]
             else { continue }
-            if let primary = findPrimary(in: obj),
-               let used = (primary["used_percent"] as? Double)
-                       ?? (primary["used_percent"] as? Int).map(Double.init) {
-                var resets: Date?
-                if let t = (primary["resets_at"] as? Double) ?? (primary["resets_at"] as? Int).map(Double.init) {
-                    resets = Date(timeIntervalSince1970: t)
-                }
-                return .window(pct: max(0, min(100, Int(used.rounded()))), resetsAt: resets)
-            }
-            if planType == nil, let p = findValue(forKey: "plan_type", in: obj) as? String {
-                planType = p
-            }
+            if let time = event["timestamp"] as? String, let date = parseISO(time), date < modified { break }
+            snapshot.apply(limits)
+            if snapshot.quota != nil { break }
         }
-        return planType.map { .planOnly($0) }
-    }
-
-    private static func findValue(forKey key: String, in obj: [String: Any]) -> Any? {
-        if let v = obj[key] { return v }
-        for v in obj.values {
-            if let sub = v as? [String: Any], let found = findValue(forKey: key, in: sub) { return found }
-        }
-        return nil
-    }
-
-    /// rate_limits.primary může být různě zanořené podle verze Codexu.
-    private static func findPrimary(in obj: [String: Any]) -> [String: Any]? {
-        if let p = obj["primary"] as? [String: Any], p["used_percent"] != nil { return p }
-        for v in obj.values {
-            if let sub = v as? [String: Any], let found = findPrimary(in: sub) { return found }
-        }
-        return nil
+        return snapshot
     }
 }

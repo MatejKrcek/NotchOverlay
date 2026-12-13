@@ -1,6 +1,6 @@
 import AppKit
 
-/// Položka v pravé části menu baru: jen 5h session Claude — využití
+/// Položka v pravé části menu baru: 5h session Claude nebo Codex — využití
 /// (např. „5h 16%"), volitelně čas resetu (např. „17:30"). Mód se přepíná
 /// v nastavení (Off / Usage % / Reset time), viz Display.menuBarFiveHour.
 final class MenuBarController: NSObject {
@@ -8,7 +8,7 @@ final class MenuBarController: NSObject {
 
     private var item: NSStatusItem?
     private var timer: Timer?
-    private var fiveHour: QuotaWindow?
+    private var claudeWindow: QuotaWindow?
     private var signedOut = false
     /// Token Claude Code prošel — hodnota je poslední známá, ne aktuální.
     private var stale = false
@@ -27,6 +27,7 @@ final class MenuBarController: NSObject {
             item = nil
             return
         }
+        if Display.menuBarProvider == .codex { CodexQuota.refresh() }
         if item == nil {
             let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             it.menu = buildMenu()
@@ -46,12 +47,12 @@ final class MenuBarController: NSObject {
     func update(quotaState: QuotaFetchState) {
         switch quotaState {
         case .ok(let q):
-            fiveHour = q.fiveHour
+            claudeWindow = q.fiveHour
             signedOut = false
             stale = false
             cached = false
         case .cached(let q, _):
-            fiveHour = q.fiveHour
+            claudeWindow = q.fiveHour
             cached = true
         case .signedOut:
             signedOut = true
@@ -65,20 +66,23 @@ final class MenuBarController: NSObject {
         render()
     }
 
-    private func render() {
+    func render() {
         guard let button = item?.button else { return }
-        button.attributedTitle = attributedTitle()
-        infoItem?.title = detail()
-        button.toolTip = detail()
+        let reading = MenuBarReading(provider: Display.menuBarProvider, style: Display.menuBarFiveHour,
+                                     claude: claudeWindow, signedOut: signedOut,
+                                     stale: stale, cached: cached, codex: CodexQuota.current)
+        button.attributedTitle = attributedTitle(reading.value)
+        infoItem?.title = reading.detail
+        button.toolTip = reading.detail
     }
 
     /// „5h" malým sekundárním písmem, hodnota (procenta / čas resetu) normálně.
-    private func attributedTitle() -> NSAttributedString {
+    private func attributedTitle(_ value: String?) -> NSAttributedString {
         let valueAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.labelColor,
         ]
-        guard let value = value() else {
+        guard let value else {
             return NSAttributedString(string: "–", attributes: valueAttrs)
         }
         let s = NSMutableAttributedString(string: "5h\u{2009}", attributes: [
@@ -90,32 +94,9 @@ final class MenuBarController: NSObject {
         return s
     }
 
-    private func value() -> String? {
-        guard !signedOut, let w = fiveHour else { return nil }
-        if Display.menuBarFiveHour == "reset" {
-            guard let reset = w.resetsAt, reset.timeIntervalSinceNow > 0 else { return nil }
-            let f = DateFormatter()
-            f.dateFormat = "H:mm"
-            return f.string(from: reset)
-        }
-        return (stale || cached) ? "~\(w.pct)%" : "\(w.pct)%"
-    }
-
-    private func detail() -> String {
-        if signedOut { return "Claude: not signed in" }
-        let staleNote = stale ? " · stale (Claude Code token expired, waiting for refresh)"
-            : cached ? " · last known value, updating…" : ""
-        guard let w = fiveHour, let reset = w.resetsAt, reset.timeIntervalSinceNow > 0 else {
-            return "5h session: no active window" + staleNote
-        }
-        let f = DateFormatter()
-        f.dateFormat = "H:mm"
-        return "5h session: \(w.pct) % used · resets \(f.string(from: reset))" + staleNote
-    }
-
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
-        let info = NSMenuItem(title: detail(), action: nil, keyEquivalent: "")
+        let info = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         info.isEnabled = false
         menu.addItem(info)
         infoItem = info
@@ -127,5 +108,43 @@ final class MenuBarController: NSObject {
 
     @objc private func openSettings() {
         MainWindowController.shared.present()
+    }
+}
+
+/// Stav Claude se aktualizuje i při zobrazení Codexu. Nikdy nemíchat údaje obou účtů.
+struct MenuBarReading {
+    var value: String?
+    let detail: String
+
+    init(provider: Display.MenuBarProvider, style: String, claude: QuotaWindow?, signedOut: Bool,
+         stale: Bool, cached: Bool, codex: CodexQuota.Snapshot?) {
+        let name: String
+        let window: QuotaWindow?
+        let note: String
+        switch provider {
+        case .codex:
+            guard let codex else { detail = "Codex: checking…"; return }
+            guard let fiveHour = codex.quota?.fiveHour else { detail = "Codex: " + codex.status; return }
+            name = "Codex"
+            window = fiveHour
+            note = codex.local ? " · last reported usage" : ""
+        case .claude:
+            guard !signedOut else { detail = "Claude: not signed in"; return }
+            name = "Claude"
+            window = claude
+            note = stale ? " · stale (Claude Code token expired, waiting for refresh)"
+                : cached ? " · last known value, updating…" : ""
+        }
+        guard let w = window, (w.resetsAt ?? .distantFuture) > Date() else {
+            detail = "\(name): no active 5-hour window"
+            return
+        }
+        let time = w.resetsAt.map { reset in
+            let f = DateFormatter()
+            f.dateFormat = "H:mm"
+            return f.string(from: reset)
+        }
+        value = style == "reset" ? time : (note.isEmpty ? "" : "~") + "\(w.pct)%"
+        detail = "\(name) 5h: \(w.pct)% used" + (time.map { " · resets \($0)" } ?? "") + note
     }
 }
