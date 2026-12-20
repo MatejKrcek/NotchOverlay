@@ -20,12 +20,13 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// Sekce v levém panelu.
     enum Pane: String, CaseIterable {
-        case general, island, accounts, usage, weather
+        case general, island, trackpad, accounts, usage, weather
 
         var title: String {
             switch self {
             case .general: return "General"
             case .island: return "Island"
+            case .trackpad: return "Trackpad"
             case .accounts: return "Accounts"
             case .usage: return "Usage"
             case .weather: return "Weather"
@@ -35,6 +36,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             switch self {
             case .general: return "gearshape.fill"
             case .island: return "capsule.fill"
+            case .trackpad: return "hand.tap.fill"
             case .accounts: return "person.crop.circle.fill"
             case .usage: return "chart.bar.fill"
             case .weather: return "cloud.snow.fill"
@@ -44,6 +46,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             switch self {
             case .general: return .systemGray
             case .island: return .systemIndigo
+            case .trackpad: return .systemBlue
             case .accounts: return AccountBadge.tint
             case .usage: return .systemGreen
             case .weather: return .systemTeal
@@ -77,19 +80,29 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private var spendYear: NSTextField?
     private let spendStats = SpendStats()
     private var spendCache: SpendSummary?
+    private weak var trackpadMap: TrackpadMapView?
+    /// Stav zpřístupnění při poslední stavbě sekce Trackpad.
+    private var builtWithAccessibility: Bool?
 
-    private static let defaultSize = NSSize(width: 780, height: 600)
-    private static let minSize = NSSize(width: 700, height: 480)
-    private let sidebarWidth: CGFloat = 200
+    private static let defaultSize = NSSize(width: 820, height: 640)
+    private static let minSize = NSSize(width: 720, height: 500)
+    private let sidebarWidth: CGFloat = 220
 
     func windowDidBecomeKey(_ notification: Notification) {
         // Návrat z přihlášení v Terminálu, včetně účtů uložených v Keychainu.
         if showingAccounts { CodexQuota.refresh(force: true) }
+        // Návrat z Nastavení systému po povolení zpřístupnění.
+        if pane == .trackpad, builtWithAccessibility != AXIsProcessTrusted() {
+            TrackpadController.shared.permissionChanged()
+            rebuild()
+        }
     }
 
     var showingAccounts: Bool { pane == .accounts && window?.isVisible == true }
 
-    func present() {
+    func present() { present(refreshAccounts: true) }
+
+    private func present(refreshAccounts: Bool) {
         if window == nil {
             let w = NSWindow(
                 contentRect: NSRect(origin: .zero, size: Self.defaultSize),
@@ -99,18 +112,26 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             w.title = "NotchOverlay"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            w.tabbingMode = .disallowed   // nastavení nemá mít lištu s panely
+            // Prázdný sjednocený toolbar zvýší titulkovou lištu: semafory pak sedí uvnitř
+            // plovoucího panelu s okrajem, ne na jeho horní hraně.
+            let bar = NSToolbar(identifier: "NotchOverlaySettings")
+            bar.showsBaselineSeparator = false
+            w.toolbar = bar
+            w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.minSize = Self.minSize
             w.delegate = self
-            // Nový název autosave: starý rámeček (3 sloupce, 980×600+) k tomuhle rozvržení nesedí.
-            if !w.setFrameUsingName("NotchOverlaySettingsV2") { w.center() }
-            w.setFrameAutosaveName("NotchOverlaySettingsV2")
+            // Nový název autosave: plovoucí panel a širší sloupec potřebují větší výchozí okno.
+            if !w.setFrameUsingName("NotchOverlaySettingsV3") { w.center() }
+            w.setFrameAutosaveName("NotchOverlaySettingsV3")
             window = w
             appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.refresh() }
             }
         }
-        AccountRotation.shared.refreshIfStale()
+        if refreshAccounts { AccountRotation.shared.refreshIfStale() }
         rebuild()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -118,6 +139,70 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) { rebuild() }
+
+    /// Vývojářská pomůcka: vykreslí sekce do PNG (tmavý i světlý vzhled), aby šel vzhled
+    /// zkontrolovat bez snímání obrazovky: `NotchOverlay --render-settings <složka>`.
+    /// Sklo za oknem se nevykreslí (nahradí ho plná barva). Účty se vynechávají — sahají do Keychainu.
+    func renderPanes(to dir: String) {
+        BackdropView.renderMode = true
+        let saved = UserDefaults.standard.string(forKey: "settingsPane")
+        // Okno se neořízne na výšku obrazovky — dlouhé sekce se vykreslí celé.
+        final class TallWindow: NSWindow {
+            override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+        }
+        let w = TallWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 1900),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                         backing: .buffered, defer: false)
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.isReleasedWhenClosed = false
+        w.alphaValue = 0
+        window = w
+        w.orderFrontRegardless()
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for (suffix, name) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
+            w.appearance = NSAppearance(named: name)
+            for p in Pane.allCases where p != .accounts {
+                pane = p
+                rebuild()
+                w.contentView?.layoutSubtreeIfNeeded()
+                w.displayIfNeeded()
+                guard let view = w.contentView, let layer = view.layer,
+                      let space = CGColorSpace(name: CGColorSpace.sRGB) else { continue }
+                let scale: CGFloat = 2
+                let size = view.bounds.size
+                guard let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
+                                          bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                ctx.scaleBy(x: scale, y: scale)
+                layer.render(in: ctx)
+                if let img = ctx.makeImage(),
+                   let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: "\(dir)/\(p.rawValue)-\(suffix).png"))
+                }
+            }
+        }
+        if let saved { UserDefaults.standard.set(saved, forKey: "settingsPane") }
+        else { UserDefaults.standard.removeObject(forKey: "settingsPane") }
+        w.orderOut(nil)
+    }
+
+    /// Vývojářská pomůcka: skutečné okno (i se semafory a sklem) na chvíli ukáže a vyfotí
+    /// ho — appka smí snímat vlastní okno bez oprávnění. `NotchOverlay --snapshot-settings <soubor.png>`.
+    func snapshotWindow(to path: String, then done: @escaping () -> Void) {
+        present(refreshAccounts: false)   // vývojová binárka nesahá do Keychainu
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            defer { self?.window?.orderOut(nil); done() }
+            typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+            guard let w = self?.window,
+                  let sym = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage") else { return }
+            let capture = unsafeBitCast(sym, to: Capture.self)
+            // optionIncludingWindow = 8; bestResolution = 8 (CGWindowImageOption)
+            guard let img = capture(.null, 8, UInt32(w.windowNumber), 8)?.takeRetainedValue(),
+                  let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return }
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
+    }
 
     /// Stav účtu se změnil mimo okno (kvóty, login) — překreslit, pokud je otevřená sekce
     /// Accounts. Jiné sekce účty neukazují a přestavba by zavřela popup nebo přerušila
@@ -146,7 +231,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private func rebuild() {
         guard let window, let frameView = window.contentView else { return }
         let size = frameView.bounds.size
-        let titlebar = max(28, window.frame.height - window.contentLayoutRect.height)
+        let topInset: CGFloat = 40   // pás se semafory; lišta s prázdným toolbarem je vyšší, obsah začíná dřív
         let keepScroll = builtPane == pane ? scrollView?.contentView.bounds.origin : nil
 
         for case let s? in [overlaySwitch, soundsSwitch, launchSwitch, quotaSwitch, menuBarSwitch,
@@ -156,25 +241,37 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         overlaySwitch = nil; soundsSwitch = nil; launchSwitch = nil; sizeSlider = nil; panelSlider = nil
         quotaSwitch = nil; menuBarSwitch = nil; allAccountsSwitch = nil
         spend24 = nil; spend7 = nil; spend31 = nil; spendYear = nil
+        trackpadMap = nil
 
-        let root = NSView(frame: NSRect(origin: .zero, size: size))
-        root.addSubview(buildSidebar(height: size.height))
+        // Barvy vrstev (CGColor) se berou ve vzhledu okna, ne v tom, co je zrovna „current".
+        var root: NSView!
+        var scroll: NSScrollView!
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let contentW = size.width - sidebarWidth
+            root = BackdropView(frame: NSRect(origin: .zero, size: size), tint: pane.color,
+                                glowCenter: NSPoint(x: sidebarWidth + contentW * 0.62, y: size.height))
+            root.addSubview(buildSidebar(height: size.height))
 
-        let contentW = size.width - sidebarWidth
-        let scroll = NSScrollView(frame: NSRect(x: sidebarWidth, y: 0, width: contentW, height: size.height - titlebar))
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        let form = SettingsForm(width: contentW)
-        switch pane {
-        case .general: buildGeneral(form)
-        case .island: buildIsland(form)
-        case .accounts: buildAccounts(form)
-        case .usage: buildUsage(form)
-        case .weather: buildWeather(form)
+            scroll = NSScrollView(frame: NSRect(x: sidebarWidth, y: 0, width: contentW, height: size.height - topInset))
+            scroll.automaticallyAdjustsContentInsets = false   // jinak přidá okraj za vyšší lištu s toolbarem
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.drawsBackground = false
+            scroll.contentView.drawsBackground = false
+            let form = SettingsForm(width: contentW)
+            form.headerSymbol = pane.symbol
+            form.headerColor = pane.color
+            switch pane {
+            case .general: buildGeneral(form)
+            case .island: buildIsland(form)
+            case .trackpad: buildTrackpad(form)
+            case .accounts: buildAccounts(form)
+            case .usage: buildUsage(form)
+            case .weather: buildWeather(form)
+            }
+            scroll.documentView = form.finish(minHeight: scroll.contentSize.height)
+            root.addSubview(scroll)
         }
-        scroll.documentView = form.finish(minHeight: scroll.contentSize.height)
-        root.addSubview(scroll)
 
         window.contentView = root
         scrollView = scroll
@@ -187,16 +284,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         if let s = spendCache { applySpend(s) }
     }
 
+    /// Plovoucí panel se sekcemi: zaoblený, odsazený od okraje okna, semafory okna v něm.
     private func buildSidebar(height: CGFloat) -> NSView {
-        let bar = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: sidebarWidth, height: height))
-        bar.material = .sidebar
-        bar.blendingMode = .behindWindow
-        bar.state = .followsWindowActiveState
+        let inset: CGFloat = 8
+        let bar = PanelView(frame: NSRect(x: inset, y: inset, width: sidebarWidth - inset - 4, height: height - 2 * inset))
+        let w = bar.frame.width
 
-        var y = height - 52   // pod semafory okna
+        var y = bar.frame.height - 44   // pod semafory okna
         for p in Pane.allCases {
-            y -= 30
-            let item = SidebarItem(frame: NSRect(x: 10, y: y, width: sidebarWidth - 20, height: 28),
+            y -= 34
+            let item = SidebarItem(frame: NSRect(x: 8, y: y, width: w - 16, height: 32),
                                    title: p.title, symbol: p.symbol, color: p.color, selected: p == pane)
             item.onClick = { [weak self] in self?.select(p) }
             bar.addSubview(item)
@@ -205,22 +302,18 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
         // Dole: identita appky
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let icon = NSImageView(frame: NSRect(x: 16, y: 16, width: 28, height: 28))
+        let icon = NSImageView(frame: NSRect(x: 14, y: 14, width: 30, height: 30))
         icon.image = NSApp.applicationIconImage
         bar.addSubview(icon)
         let name = NSTextField(labelWithString: "NotchOverlay")
-        name.font = .systemFont(ofSize: 12, weight: .semibold)
-        name.frame = NSRect(x: 50, y: 29, width: sidebarWidth - 60, height: 15)
+        name.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold).rounded
+        name.frame = NSRect(x: 50, y: 28, width: w - 58, height: 16)
         bar.addSubview(name)
         let ver = NSTextField(labelWithString: version.map { "Version \($0)" } ?? "")
         ver.font = .systemFont(ofSize: 10.5)
-        ver.textColor = .secondaryLabelColor
-        ver.frame = NSRect(x: 50, y: 14, width: sidebarWidth - 60, height: 14)
+        ver.textColor = .tertiaryLabelColor
+        ver.frame = NSRect(x: 50, y: 13, width: w - 58, height: 14)
         bar.addSubview(ver)
-
-        let line = NSBox(frame: NSRect(x: sidebarWidth - 1, y: 0, width: 1, height: height))
-        line.boxType = .separator
-        bar.addSubview(line)
         return bar
     }
 
@@ -242,13 +335,13 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                                     detail: "Show usage or reset time next to the clock.",
                                     target: self, action: #selector(toggleMenuBar(_:)))
         f.row("Provider", detail: "Use the current login for this provider.",
-              control: f.popup(items: [("Claude", true), ("Codex", true)],
-                               selected: Display.menuBarProvider == .codex ? 1 : 0,
-                               target: self, action: #selector(menuBarProviderChanged(_:))))
+              control: f.segmented(["Claude", "Codex"],
+                                   selected: Display.menuBarProvider == .codex ? 1 : 0,
+                                   target: self, action: #selector(menuBarProviderChanged(_:))))
         f.row("Style", detail: "Choosing a style also turns the item on.",
-              control: f.popup(items: [("Usage %", true), ("Reset time", true)],
-                               selected: ["pct", "reset"].firstIndex(of: Display.menuBarFiveHourStyle) ?? 0,
-                               target: self, action: #selector(menuBarStyleChanged(_:))))
+              control: f.segmented(["Usage %", "Reset time"],
+                                   selected: ["pct", "reset"].firstIndex(of: Display.menuBarFiveHourStyle) ?? 0,
+                                   target: self, action: #selector(menuBarStyleChanged(_:))))
         f.endGroup()
 
         f.group("Startup")
@@ -308,6 +401,154 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                                target: self, action: #selector(perSessionChanged(_:))))
         f.endGroup()
         f.note("Claude accounts under the agents: see Accounts → Show all accounts.")
+    }
+
+    private func buildTrackpad(_ f: SettingsForm) {
+        f.title("Trackpad", subtitle: "Slide along an edge. Double-tap a corner.")
+        let trusted = AXIsProcessTrusted()
+        builtWithAccessibility = trusted
+
+        let mapW = f.contentWidth
+        let map = TrackpadMapView(frame: NSRect(x: 0, y: 0, width: mapW, height: round(mapW / 1.7)))
+        map.onChange = { [weak self] in
+            TrackpadController.shared.prefsChanged()
+            DispatchQueue.main.async { self?.rebuild() }   // nabídky níže ukážou novou volbu
+        }
+        f.custom(map)
+        trackpadMap = map
+        f.caption("Click an edge or a corner to change it or set it to None. Your finger shows up here while you touch the trackpad.")
+
+        f.group()
+        let on = f.switchRow("Trackpad gestures",
+                             detail: TrackpadSensor.isAvailable
+                                ? "Volume, brightness and the keyboard light from the edges, actions from the corners. Normal clicks, taps and scrolling keep working."
+                                : "This Mac doesn't give access to its trackpad.",
+                             target: self, action: #selector(toggleTrackpad(_:)))
+        on.state = TrackpadPrefs.enabled ? .on : .off
+        on.isEnabled = TrackpadSensor.isAvailable
+        if trusted {
+            f.row("Accessibility", detail: "Allowed. Corner double-taps, media keys, the system volume display and a still pointer work.",
+                  detailColor: .systemGreen)
+        } else {
+            f.row("Accessibility",
+                  detail: "Needed for corner double-taps, media keys, the system volume and brightness display, and a still pointer. Edge slides work without it. After an update, remove NotchOverlay from the list with − and add it again.",
+                  control: f.button("Allow…", target: self, action: #selector(grantAccessibility(_:))),
+                  detailColor: .systemOrange)
+        }
+        f.endGroup()
+
+        f.group("Edges")
+        for e in [TrackpadEdge.left, .right, .top, .bottom] {
+            f.row(TrackpadMapView.name(e) + " edge",
+                  detail: e.isVertical ? "Slide up or down along it." : "Slide left or right along it.",
+                  control: edgePopup(e, f))
+        }
+        f.endGroup()
+
+        f.group("Corners")
+        for c in [TrackpadCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
+            f.row(TrackpadMapView.name(c) + " corner",
+                  detail: trusted ? "Double-tap it." : "Double-tap it. Works after you allow Accessibility.",
+                  control: cornerPopup(c, f),
+                  detailColor: trusted || TrackpadPrefs.corner(c) == .none ? nil : .systemOrange)
+        }
+        f.endGroup()
+
+        f.group("Feel")
+        f.row("Haptic ticks", detail: "The trackpad taps back on every step.",
+              control: f.segmented(["Off", "Light", "Medium", "Strong"], selected: TrackpadPrefs.haptics,
+                                   target: self, action: #selector(trackpadHapticsChanged(_:))))
+        let sensitivity = f.slider(min: 0.5, max: 2, target: self, action: #selector(trackpadSensitivityChanged(_:)),
+                                   reset: #selector(resetTrackpadSensitivity(_:)))
+        sensitivity.slider.doubleValue = TrackpadPrefs.sensitivity
+        f.row("Sensitivity", detail: "How far you slide for one step.", control: sensitivity.view)
+        let width = f.slider(min: 5, max: 15, target: self, action: #selector(trackpadEdgeWidthChanged(_:)),
+                             reset: #selector(resetTrackpadEdgeWidth(_:)))
+        width.slider.doubleValue = TrackpadPrefs.edgeWidth
+        f.row("Edge width", detail: "How close to the edge a slide must start.", control: width.view)
+        let precise = f.switchRow("Precise sliding",
+                                  detail: "Every step is a quarter step. Hold ⇧⌥ while sliding to do this once.",
+                                  target: self, action: #selector(toggleTrackpadPrecise(_:)))
+        precise.state = TrackpadPrefs.precise ? .on : .off
+        f.endGroup()
+
+        f.group("Set once")
+        f.row("Active area", detail: "Where a slide on the left or right edge can start, from the bottom up.",
+              control: f.segmented(["All", "¾", "½", "¼"],
+                                   selected: [1, 0.75, 0.5, 0.25].firstIndex(of: TrackpadPrefs.activeArea) ?? 0,
+                                   target: self, action: #selector(trackpadActiveAreaChanged(_:))))
+        f.row("Require a key", detail: "Slides count only while you hold this key.",
+              control: f.segmented(["None", "fn", "⌥"],
+                                   selected: ["none", "fn", "option"].firstIndex(of: TrackpadPrefs.requireKey) ?? 0,
+                                   target: self, action: #selector(trackpadRequireKeyChanged(_:))))
+        let hold = f.switchRow("Keep the pointer still",
+                               detail: "The pointer stays where it was while you slide along an edge.",
+                               target: self, action: #selector(toggleTrackpadHoldPointer(_:)))
+        hold.state = TrackpadPrefs.holdPointer ? .on : .off
+        let playPause = f.switchRow("Double-tap the bottom edge",
+                                    detail: trusted ? "Plays or pauses music and video."
+                                        : "Plays or pauses music and video. Works after you allow Accessibility.",
+                                    target: self, action: #selector(toggleTrackpadBottomDoubleTap(_:)))
+        playPause.state = TrackpadPrefs.bottomDoubleTap ? .on : .off
+        f.endGroup()
+        if Levels.keyLightSuppressedByDaylight,
+           TrackpadEdge.allCases.contains(where: { TrackpadPrefs.edge($0) == .keyLight }) {
+            f.note("The room is bright, so macOS keeps the keyboard light off. The keyboard light edge works when it gets darker.")
+        }
+    }
+
+    /// Nabídka funkce hrany; položky nesou stejný kód jako nabídka v mapě („edge:left:volume").
+    private func edgePopup(_ e: TrackpadEdge, _ f: SettingsForm) -> NSPopUpButton {
+        let p = trackpadPopup()
+        let current = TrackpadPrefs.edge(e)
+        for fn in [EdgeFunction.volume, .brightness, .keyLight, .tracks, .off] {
+            if fn == .off { p.menu?.addItem(.separator()) }
+            addTrackpadItem(p, title: fn.title, symbol: fn == .off ? "minus.circle" : fn.symbol,
+                            tag: "edge:\(e.rawValue):\(fn.rawValue)", selected: fn == current)
+        }
+        return p
+    }
+
+    /// Nabídka akce rohu (dvojité ťuknutí).
+    private func cornerPopup(_ c: TrackpadCorner, _ f: SettingsForm) -> NSPopUpButton {
+        let p = trackpadPopup()
+        let current = TrackpadPrefs.corner(c)
+        for (i, group) in CornerAction.menuGroups.enumerated() {
+            if i > 0 { p.menu?.addItem(.separator()) }
+            for a in group {
+                var title = a.title
+                if a == .openApp, let name = TrackpadMapView.appName(TrackpadPrefs.cornerApp(c)) { title = "Open \(name)" }
+                addTrackpadItem(p, title: title, symbol: a == .none ? "minus.circle" : a.symbol,
+                                tag: "corner:\(c.rawValue):\(a.rawValue)", selected: a == current)
+            }
+        }
+        return p
+    }
+
+    private func trackpadPopup() -> NSPopUpButton {
+        let p = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 190, height: 25), pullsDown: false)
+        p.autoenablesItems = false
+        p.removeAllItems()
+        p.target = self
+        p.action = #selector(trackpadChoiceChanged(_:))
+        return p
+    }
+
+    private func addTrackpadItem(_ p: NSPopUpButton, title: String, symbol: String, tag: String, selected: Bool) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        item.representedObject = tag
+        p.menu?.addItem(item)
+        if selected { p.select(item) }
+    }
+
+    @objc private func trackpadChoiceChanged(_ sender: NSPopUpButton) {
+        if let tag = sender.selectedItem?.representedObject as? String {
+            _ = TrackpadMapView.apply(tag)
+            TrackpadController.shared.prefsChanged()
+        }
+        DispatchQueue.main.async { [weak self] in self?.rebuild() }   // i po zrušené volbě aplikace
     }
 
     private func buildAccounts(_ f: SettingsForm) {
@@ -594,6 +835,84 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         WeatherController.shared.prefsChanged()
     }
 
+    // MARK: - Akce: trackpad
+
+    private func trackpadPrefsChanged() {
+        TrackpadController.shared.prefsChanged()
+        trackpadMap?.needsDisplay = true
+    }
+
+    @objc private func toggleTrackpad(_ sender: NSSwitch) {
+        TrackpadPrefs.enabled = sender.state == .on
+        // Zapnutí bez zpřístupnění: rovnou nabídnout povolení (jinak by ťuknutí do rohu i klikala).
+        if TrackpadPrefs.enabled && !AXIsProcessTrusted() { requestAccessibility() }
+        trackpadPrefsChanged()
+    }
+
+    @objc private func grantAccessibility(_ sender: NSButton) {
+        requestAccessibility()
+    }
+
+    private func requestAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func trackpadHapticsChanged(_ sender: NSSegmentedControl) {
+        TrackpadPrefs.haptics = max(0, sender.selectedSegment)
+        trackpadPrefsChanged()
+    }
+
+    @objc private func trackpadSensitivityChanged(_ sender: NSSlider) {
+        TrackpadPrefs.sensitivity = sender.doubleValue
+        trackpadPrefsChanged()
+    }
+
+    @objc private func resetTrackpadSensitivity(_ sender: NSButton) {
+        UserDefaults.standard.removeObject(forKey: "trackpadSensitivity")
+        trackpadPrefsChanged()
+        rebuild()
+    }
+
+    @objc private func trackpadEdgeWidthChanged(_ sender: NSSlider) {
+        TrackpadPrefs.edgeWidth = sender.doubleValue
+        trackpadPrefsChanged()
+    }
+
+    @objc private func resetTrackpadEdgeWidth(_ sender: NSButton) {
+        UserDefaults.standard.removeObject(forKey: "trackpadEdgeWidth")
+        trackpadPrefsChanged()
+        rebuild()
+    }
+
+    @objc private func toggleTrackpadPrecise(_ sender: NSSwitch) {
+        TrackpadPrefs.precise = sender.state == .on
+        trackpadPrefsChanged()
+    }
+
+    @objc private func trackpadActiveAreaChanged(_ sender: NSSegmentedControl) {
+        TrackpadPrefs.activeArea = [1, 0.75, 0.5, 0.25][max(0, sender.selectedSegment)]
+        trackpadPrefsChanged()
+    }
+
+    @objc private func trackpadRequireKeyChanged(_ sender: NSSegmentedControl) {
+        TrackpadPrefs.requireKey = ["none", "fn", "option"][max(0, sender.selectedSegment)]
+        trackpadPrefsChanged()
+    }
+
+    @objc private func toggleTrackpadHoldPointer(_ sender: NSSwitch) {
+        TrackpadPrefs.holdPointer = sender.state == .on
+        trackpadPrefsChanged()
+    }
+
+    @objc private func toggleTrackpadBottomDoubleTap(_ sender: NSSwitch) {
+        TrackpadPrefs.bottomDoubleTap = sender.state == .on
+        trackpadPrefsChanged()
+    }
+
     // MARK: - Akce: overlay, zobrazení, účty
 
     @objc private func toggleOverlay(_ sender: NSSwitch) {
@@ -658,14 +977,14 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         MenuBarController.shared.applyMode()
     }
 
-    @objc private func menuBarProviderChanged(_ sender: NSPopUpButton) {
-        Display.menuBarProvider = sender.indexOfSelectedItem == 1 ? .codex : .claude
+    @objc private func menuBarProviderChanged(_ sender: NSSegmentedControl) {
+        Display.menuBarProvider = sender.selectedSegment == 1 ? .codex : .claude
         MenuBarController.shared.applyMode()
     }
 
     /// Výběr stylu položku rovnou zapne — vybírat styl vypnuté položky nedává smysl.
-    @objc private func menuBarStyleChanged(_ sender: NSPopUpButton) {
-        let style = ["pct", "reset"][max(0, sender.indexOfSelectedItem)]
+    @objc private func menuBarStyleChanged(_ sender: NSSegmentedControl) {
+        let style = ["pct", "reset"][max(0, sender.selectedSegment)]
         Display.menuBarFiveHourStyle = style
         Display.menuBarFiveHour = style
         menuBarSwitch?.state = .on
@@ -731,36 +1050,144 @@ private extension String {
 
 // MARK: - Postranní panel
 
-/// Položka sekce: barevná ikona + název; vybraná má akcentní podklad.
-private final class SidebarItem: NSView {
-    var onClick: (() -> Void)?
+extension NSFont {
+    /// Zaoblená varianta systémového písma (nadpisy).
+    var rounded: NSFont {
+        fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: pointSize) } ?? self
+    }
+}
 
-    init(frame: NSRect, title: String, symbol: String, color: NSColor, selected: Bool) {
+private func isDark(_ view: NSView) -> Bool {
+    view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+}
+
+/// Pozadí okna: rozmazaná plocha za oknem (sklo) a jemná záře v barvě sekce nahoře.
+/// V režimu vykreslení do PNG (bez kompozitoru) je místo skla plná barva.
+final class BackdropView: NSVisualEffectView {
+    static var renderMode = false
+
+    init(frame: NSRect, tint: NSColor, glowCenter: NSPoint) {
+        super.init(frame: frame)
+        material = .underWindowBackground
+        blendingMode = .behindWindow
+        state = .active
+        autoresizingMask = [.width, .height]
+        let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if Self.renderMode {
+            let solid = NSView(frame: bounds)
+            solid.wantsLayer = true
+            solid.layer?.backgroundColor = (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).cgColor
+            addSubview(solid)
+        }
+        let r: CGFloat = 420
+        let glow = NSView(frame: NSRect(x: glowCenter.x - r, y: glowCenter.y - r, width: 2 * r, height: 2 * r))
+        glow.wantsLayer = true
+        let g = CAGradientLayer()
+        g.type = .radial
+        g.frame = glow.bounds
+        g.colors = [tint.withAlphaComponent(dark ? 0.20 : 0.13).cgColor, tint.withAlphaComponent(0).cgColor]
+        g.startPoint = CGPoint(x: 0.5, y: 0.5)
+        g.endPoint = CGPoint(x: 1, y: 1)
+        glow.layer?.addSublayer(g)
+        addSubview(glow)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Plovoucí zaoblený panel (postranní panel) — tónované sklo s jemnou linkou.
+private final class PanelView: NSView {
+    override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 6
-        if selected { layer?.backgroundColor = NSColor.controlAccentColor.cgColor }
-
-        let tile = NSView(frame: NSRect(x: 6, y: (frame.height - 20) / 2, width: 20, height: 20))
-        tile.wantsLayer = true
-        tile.layer?.cornerRadius = 5
-        tile.layer?.backgroundColor = color.cgColor
-        let img = NSImageView(frame: tile.bounds.insetBy(dx: 3, dy: 3))
-        img.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
-        img.contentTintColor = .white
-        tile.addSubview(img)
-        addSubview(tile)
-
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13, weight: selected ? .medium : .regular)
-        label.textColor = selected ? .white : .labelColor
-        label.frame = NSRect(x: 34, y: (frame.height - 17) / 2, width: frame.width - 40, height: 17)
-        addSubview(label)
+        layer?.cornerRadius = 16
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let dark = isDark(self)
+        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.white.withAlphaComponent(0.55)).cgColor
+        layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.06)).cgColor
+    }
+}
+
+/// Ikona sekce: zaoblený čtverec s přechodem barvy (světlejší nahoře) a bílým symbolem.
+final class IconTile: NSView {
+    init(frame: NSRect, symbol: String, color: NSColor, pointSize: CGFloat, radius: CGFloat) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let g = CAGradientLayer()
+        g.frame = bounds
+        g.cornerRadius = radius
+        g.cornerCurve = .continuous
+        let top = color.blended(withFraction: 0.3, of: .white) ?? color
+        let bottom = color.blended(withFraction: 0.08, of: .black) ?? color
+        g.colors = [bottom.cgColor, top.cgColor]   // vrstva není flipped: y 0 = dole
+        g.startPoint = CGPoint(x: 0.5, y: 0)
+        g.endPoint = CGPoint(x: 0.5, y: 1)
+        g.borderWidth = 0.5
+        g.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        layer?.addSublayer(g)
+        let img = NSImageView(frame: bounds)
+        img.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: pointSize, weight: .semibold))
+        img.contentTintColor = .white
+        img.imageScaling = .scaleNone
+        addSubview(img)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Položka sekce: barevná ikona + název; vybraná má jemný zaoblený podklad, najetí myší taky.
+private final class SidebarItem: NSView {
+    var onClick: (() -> Void)?
+    private let selected: Bool
+    private var hover = false { didSet { needsDisplay = true } }
+
+    init(frame: NSRect, title: String, symbol: String, color: NSColor, selected: Bool) {
+        self.selected = selected
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.cornerCurve = .continuous
+
+        let tile = IconTile(frame: NSRect(x: 6, y: (frame.height - 22) / 2, width: 22, height: 22),
+                            symbol: symbol, color: color, pointSize: 11, radius: 6.5)
+        addSubview(tile)
+
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+        label.textColor = selected ? .labelColor : NSColor.labelColor.withAlphaComponent(0.82)
+        label.frame = NSRect(x: 37, y: (frame.height - 17) / 2, width: frame.width - 44, height: 17)
+        addSubview(label)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let dark = isDark(self)
+        let fill: NSColor
+        if selected {
+            fill = dark ? .white.withAlphaComponent(0.12) : .black.withAlphaComponent(0.075)
+        } else if hover {
+            fill = dark ? .white.withAlphaComponent(0.055) : .black.withAlphaComponent(0.04)
+        } else {
+            fill = .clear
+        }
+        layer?.backgroundColor = fill.cgColor
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
     override func mouseDown(with event: NSEvent) { onClick?() }
 }
 
@@ -770,64 +1197,84 @@ private class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// Zaoblená skupina řádků; barvy se přepočítají při přepnutí světlý/tmavý vzhled.
+/// Zaoblená skupina řádků (matné sklo); barvy se přepočítají při přepnutí světlý/tmavý vzhled.
 private final class CardView: FlippedView {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.05) : NSColor.white).cgColor
-        layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.08)).cgColor
+        let dark = isDark(self)
+        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.06) : NSColor.white.withAlphaComponent(0.8)).cgColor
+        layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.075) : NSColor.black.withAlphaComponent(0.055)).cgColor
+        layer?.shadowOpacity = dark ? 0 : 0.06
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
     }
 }
 
 /// Staví sekci shora dolů: nadpis, skupiny (karty) s řádky, poznámky.
+/// Obsah má omezenou šířku a je vycentrovaný — na širokém okně se karty neroztahují.
 private final class SettingsForm {
     private let doc = FlippedView()
-    private let x: CGFloat = 24
+    private let x: CGFloat
     private let w: CGFloat
-    private var y: CGFloat = 12
+    private let docW: CGFloat
+    private var y: CGFloat = 18
     private var card: CardView?
     private var cardH: CGFloat = 0
-    private let pad: CGFloat = 14
+    private let pad: CGFloat = 16
+    var headerSymbol: String?
+    var headerColor: NSColor?
 
     init(width: CGFloat) {
-        w = max(360, width - 48)
+        docW = width
+        w = min(max(380, width - 64), 660)
+        x = max(24, floor((width - w) / 2))
     }
 
+    /// Šířka obsahu (karet).
+    var contentWidth: CGFloat { w }
+
     func finish(minHeight: CGFloat) -> NSView {
-        doc.frame = NSRect(x: 0, y: 0, width: w + 48, height: max(minHeight, y + 24))
+        doc.frame = NSRect(x: 0, y: 0, width: docW, height: max(minHeight, y + 28))
         return doc
     }
 
+    /// Hlavička sekce: velká ikona, nadpis zaoblenými písmeny, podtitulek.
     func title(_ text: String, subtitle: String? = nil) {
+        var textX = x
+        if let headerSymbol, let headerColor {
+            let tile = IconTile(frame: NSRect(x: x, y: y, width: 46, height: 46), symbol: headerSymbol,
+                                color: headerColor, pointSize: 21, radius: 12)
+            doc.addSubview(tile)
+            textX = x + 60
+        }
         let t = NSTextField(labelWithString: text)
-        t.font = .systemFont(ofSize: 20, weight: .bold)
-        t.frame = NSRect(x: x, y: y, width: w, height: 26)
+        t.font = NSFont.systemFont(ofSize: 24, weight: .bold).rounded
+        t.frame = NSRect(x: textX, y: y + (subtitle == nil ? 10 : 1), width: w - (textX - x), height: 29)
         doc.addSubview(t)
-        y += 28
         if let subtitle {
             let s = NSTextField(labelWithString: subtitle)
-            s.font = .systemFont(ofSize: 12)
+            s.font = .systemFont(ofSize: 13)
             s.textColor = .secondaryLabelColor
-            s.frame = NSRect(x: x, y: y, width: w, height: 16)
+            s.lineBreakMode = .byTruncatingTail
+            s.frame = NSRect(x: textX, y: y + 30, width: w - (textX - x), height: 17)
             doc.addSubview(s)
-            y += 18
         }
-        y += 14
+        y += 46 + 24
     }
 
     func group(_ title: String? = nil) {
         if let title {
             let l = NSTextField(labelWithString: title)
-            l.font = .systemFont(ofSize: 12, weight: .semibold)
+            l.font = .systemFont(ofSize: 12.5, weight: .semibold)
             l.textColor = .secondaryLabelColor
-            l.frame = NSRect(x: x + 4, y: y, width: w, height: 16)
+            l.frame = NSRect(x: x + 6, y: y, width: w, height: 16)
             doc.addSubview(l)
-            y += 21
+            y += 22
         }
         let c = CardView(frame: NSRect(x: x, y: y, width: w, height: 0))
         c.wantsLayer = true
-        c.layer?.cornerRadius = 9
+        c.layer?.cornerRadius = 14
+        c.layer?.cornerCurve = .continuous
         c.layer?.borderWidth = 1
         card = c
         cardH = 0
@@ -837,18 +1284,38 @@ private final class SettingsForm {
     func endGroup() {
         guard let card else { return }
         card.frame.size.height = cardH
-        y += cardH + 22
+        y += cardH + 26
         self.card = nil
     }
 
     func note(_ text: String) {
         let l = NSTextField(wrappingLabelWithString: text)
-        l.font = .systemFont(ofSize: 11)
+        l.font = .systemFont(ofSize: 11.5)
         l.textColor = .secondaryLabelColor
-        let h = Self.height(of: l, width: w - 8)
-        l.frame = NSRect(x: x + 4, y: y - 12, width: w - 8, height: h)
+        let h = Self.height(of: l, width: w - 12)
+        l.frame = NSRect(x: x + 6, y: y - 16, width: w - 12, height: h)
         doc.addSubview(l)
         y += h + 10
+    }
+
+    /// Vlastní pohled přes celou šířku obsahu (mapa trackpadu), bez karty.
+    func custom(_ view: NSView) {
+        view.frame.origin = NSPoint(x: x, y: y)
+        view.frame.size.width = w
+        doc.addSubview(view)
+        y += view.frame.height + 10
+    }
+
+    /// Popisek pod vlastním pohledem, vycentrovaný.
+    func caption(_ text: String) {
+        let l = NSTextField(wrappingLabelWithString: text)
+        l.font = .systemFont(ofSize: 11.5)
+        l.textColor = .tertiaryLabelColor
+        l.alignment = .center
+        let h = Self.height(of: l, width: w - 40)
+        l.frame = NSRect(x: x + 20, y: y, width: w - 40, height: h)
+        doc.addSubview(l)
+        y += h + 22
     }
 
     /// Řádek: [ikona] název + vysvětlení vlevo, ovladač vpravo, oddělovač nad ním.
@@ -872,27 +1339,30 @@ private final class SettingsForm {
         var detailH: CGFloat = 0
         if let detail, !detail.isEmpty {
             let d = NSTextField(wrappingLabelWithString: detail)
-            d.font = .systemFont(ofSize: 11)
+            d.font = .systemFont(ofSize: 11.5)
             d.textColor = detailColor ?? .secondaryLabelColor
             d.toolTip = tooltip
             detailH = Self.height(of: d, width: textW)
             detailL = d
         }
-        let rowH = max(44, 10 + 17 + (detailL == nil ? 0 : 2 + detailH) + 10, controlSize.height + 20)
+        let rowH = max(50, 12 + 17 + (detailL == nil ? 0 : 3 + detailH) + 12, controlSize.height + 22)
         let row = FlippedView(frame: NSRect(x: 0, y: cardH, width: cw, height: rowH))
 
         if highlighted {
-            let bg = NSView(frame: row.bounds.insetBy(dx: 4, dy: 3))
+            let bg = NSView(frame: row.bounds.insetBy(dx: 5, dy: 4))
             bg.wantsLayer = true
-            bg.layer?.cornerRadius = 7
+            bg.layer?.cornerRadius = 10
+            bg.layer?.cornerCurve = .continuous
             bg.layer?.backgroundColor = AccountBadge.tint.withAlphaComponent(0.12).cgColor
             bg.layer?.borderWidth = 1
-            bg.layer?.borderColor = AccountBadge.tint.withAlphaComponent(0.4).cgColor
+            bg.layer?.borderColor = AccountBadge.tint.withAlphaComponent(0.35).cgColor
             row.addSubview(bg)
         }
         if cardH > 0 {
-            let sep = NSBox(frame: NSRect(x: pad, y: 0, width: cw - 2 * pad, height: 1))
-            sep.boxType = .separator
+            // jemná linka od začátku textu po pravý okraj (jako v systémových seznamech)
+            let sep = NSView(frame: NSRect(x: textX, y: 0, width: cw - textX - pad, height: 1))
+            sep.wantsLayer = true
+            sep.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
             row.addSubview(sep)
         }
         if let icon {
@@ -900,7 +1370,7 @@ private final class SettingsForm {
             iv.image = icon
             row.addSubview(iv)
         }
-        let titleY = detailL == nil ? (rowH - 17) / 2 : 10
+        let titleY = detailL == nil ? (rowH - 17) / 2 : 12
         if pill {
             let p = AccountBadge.inUsePill(scale: 1.15)
             let natural = (title as NSString).size(withAttributes: [.font: titleL.font as Any]).width
@@ -913,7 +1383,7 @@ private final class SettingsForm {
         }
         row.addSubview(titleL)
         if let d = detailL {
-            d.frame = NSRect(x: textX, y: 10 + 17 + 2, width: textW, height: detailH)
+            d.frame = NSRect(x: textX, y: 12 + 17 + 3, width: textW, height: detailH)
             row.addSubview(d)
         }
         if let control {
@@ -949,6 +1419,14 @@ private final class SettingsForm {
         p.target = target
         p.action = action
         return p
+    }
+
+    /// Pár krátkých voleb vedle sebe — přehlednější než rozbalovací nabídka.
+    func segmented(_ labels: [String], selected: Int, target: AnyObject, action: Selector) -> NSSegmentedControl {
+        let s = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: target, action: action)
+        s.selectedSegment = selected
+        s.sizeToFit()
+        return s
     }
 
     func button(_ title: String, target: AnyObject, action: Selector) -> NSButton {

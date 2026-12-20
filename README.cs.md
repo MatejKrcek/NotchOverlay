@@ -104,6 +104,8 @@ login vypnutý).
 ```sh
 ./build.sh          # kompilace (swiftc; SPM je na tomto stroji rozbité)
 ./bin/NotchOverlay  # spuštění na zkoušku
+# testy gest trackpadu (syntetické doteky, trackpad není potřeba)
+swiftc -target arm64-apple-macos13.0 Sources/NotchOverlay/[A-Z]*.swift Tests/TrackpadTests.swift -o bin/TrackpadTests && bin/TrackpadTests
 ```
 
 ## Funkce
@@ -128,9 +130,9 @@ login vypnutý).
 - **8-bit zvuky** — syntetizovaná čtvercová vlna (start, permission, otázka,
   hotovo, deny). Defaultně vypnuté; zapnutí v nastavení.
 - **Non-activating overlay** — panel nikdy nesebere focus a nekrade aktivaci.
-- **Nastavení** (klik na appku nebo pravý klik na island; vlevo sekce - General,
-  Island, Accounts, Usage, Weather - a pod každou volbou krátké vysvětlení;
-  resizovatelné, pamatuje si velikost i sekci) — island on/off,
+- **Nastavení** (klik na appku nebo pravý klik na island; plovoucí panel se
+  sekcemi General, Island, Trackpad, Accounts, Usage, Weather, matné karty a pod
+  každou volbou krátké vysvětlení; resizovatelné, pamatuje si velikost i sekci) — island on/off,
   velikost islandu (0.7–1.5×), velikost panelu (0.8–1.6×, rozbalený seznam),
   zvuky, tokeny a/nebo odhad spendu per session, kvóta v liště, druhá řádka
   hlavičky (Codex limit / Fable 5 limit / rotace účtů),
@@ -149,6 +151,35 @@ login vypnutý).
   U starších instalací může použít poslední lokální údaj ze session (označený `~` v menu
   baru). U API klíče nebo plánu bez 5hodinového okna uvidíš vedle hodin
   pomlčku. Kliknutím na ni zobrazíš důvod.
+- **Gesta trackpadu** (Nastavení → Trackpad, defaultně vypnutá) — z hran
+  a rohů trackpadu se stanou ovladače:
+  - tah nahoru a dolů po pravé hraně mění hlasitost, po levé jas displeje,
+    do stran po horní hraně podsvícení klávesnice a švih po spodní hraně
+    přeskočí na další nebo předchozí skladbu. Každá hrana může dělat cokoli
+    z toho, nebo nic,
+  - dvojité ťuknutí do rohu spustí Mission Control, okna appky, plochu, Apps,
+    Spotlight, ztlumení, přehrát/pozastavit, další nebo předchozí skladbu,
+    zamčení, uspání displeje, snímek obrazovky nebo appku podle výběru.
+    Dvojité ťuknutí na spodní hranu umí přehrát nebo pozastavit,
+  - živá mapa trackpadu v nastavení ukazuje, co která hrana dělá, její
+    aktuální úroveň a tvůj prst, když se trackpadu dotkneš. Klikem na hranu
+    nebo roh ji změníš, nebo vybereš v seznamech Edges a Corners pod mapou.
+    Volba None hranu či roh vypne — třeba nechat jen jas,
+  - dvojité ťuknutí do rohu potřebuje Zpřístupnění (bez něj by ťuknutí navíc
+    kliklo pod kurzorem). Tah po hraně funguje i bez něj,
+  - haptické ťuknutí (vypnuto / slabé / střední / silné), citlivost, šířka
+    hrany, přesný tah (čtvrtinové kroky; nebo drž ⇧⌥ při tahu), aktivní část
+    bočních hran, podmínka klávesy fn nebo ⌥, kurzor stojí při tahu,
+  - běžné klikání, ťukání a scrollování fungují dál: počítá se jen tah jedním
+    prstem, který začne u hrany, druhý prst ho zruší a klik z ťuknutí do rohu
+    počká asi 0,3 s, jestli nepřijde druhé ťuknutí,
+  - se zpřístupněním (Accessibility) mačká skutečné mediální klávesy (macOS
+    ukáže svůj ukazatel hlasitosti a jasu, ⇧⌥ dá čtvrtinové kroky), drží
+    kurzor na místě a spolkne klik dvojitého ťuknutí do rohu. Bez něj se
+    hlasitost a jas nastaví napřímo a mediální klávesy nejdou. Doteky čte ze
+    systémového multitouch frameworku a bez prstu na trackpadu nestojí nic.
+    Ladicí log: `defaults write com.matejkrcek.notchoverlay trackpadDebug
+    -bool true` → `~/.claude/vibe-trackpad-debug.txt`.
 - **Počasí na ploše** (Nastavení → Weather, defaultně vypnuté) — sníh,
   podzimní listí, déšť nebo třešňový květ přes celou obrazovku, kreslené přes
   Metal v průhledném overlayi, který propouští kliky:

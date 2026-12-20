@@ -12,6 +12,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // Vývojářská pomůcka: sekce nastavení do PNG a konec (nic dalšího nespouští).
+        if let i = CommandLine.arguments.firstIndex(of: "--render-settings"), i + 1 < CommandLine.arguments.count {
+            MainWindowController.shared.renderPanes(to: CommandLine.arguments[i + 1])
+            exit(0)
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot-settings"), i + 1 < CommandLine.arguments.count {
+            MainWindowController.shared.snapshotWindow(to: CommandLine.arguments[i + 1]) { exit(0) }
+            return
+        }
         LaunchAtLogin.repairPathIfNeeded()
 
         CodexQuota.onChange = { [weak self] in
@@ -30,6 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island.setUp()
         MenuBarController.shared.start()
         WeatherController.shared.start()
+        TrackpadController.shared.prefsChanged()   // gesta trackpadu, pokud jsou zapnutá
+        // Systém oznamuje změnu oprávnění zpřístupnění — event tap se pak zapne bez restartu.
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
+        ) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                TrackpadController.shared.permissionChanged()
+            }
+        }
 
         monitor.onUpdate = { [weak self] sessions in
             self?.latestSessions = sessions

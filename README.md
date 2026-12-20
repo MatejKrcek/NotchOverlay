@@ -104,6 +104,8 @@ until your next login, or until you open it again if Open at login is off).
 ```sh
 ./build.sh          # compile (swiftc; SPM is broken on this machine)
 ./bin/NotchOverlay  # run it for a spin
+# trackpad gesture tests (synthetic touches, no trackpad needed)
+swiftc -target arm64-apple-macos13.0 Sources/NotchOverlay/[A-Z]*.swift Tests/TrackpadTests.swift -o bin/TrackpadTests && bin/TrackpadTests
 ```
 
 ## Features
@@ -129,9 +131,9 @@ until your next login, or until you open it again if Open at login is off).
 - **8-bit sounds** — synthesized square wave (start, permission, question,
   done, deny). Off by default; enable in settings.
 - **Non-activating overlay** — the panel never steals focus or activation.
-- **Settings** (click the app or right-click the island; sections on the left -
-  General, Island, Accounts, Usage, Weather - and a short note under every
-  option; resizable, remembers its size and section) — island on/off,
+- **Settings** (click the app or right-click the island; a floating sidebar
+  with General, Island, Trackpad, Accounts, Usage, Weather, frosted cards and a
+  short note under every option; resizable, remembers its size and section) — island on/off,
   island size (0.7–1.5×), panel size (0.8–1.6×, the expanded list), sounds,
   per-session tokens and/or spend estimate, quota in the bar, header second
   line (Codex limit / Fable 5 limit / account rotation),
@@ -151,6 +153,35 @@ until your next login, or until you open it again if Open at login is off).
   On older installations it can use the latest local session reading (marked
   with `~` in the menu bar). For API keys or plans without a 5-hour window,
   click the dash next to the clock to see why usage is unavailable.
+- **Trackpad gestures** (Settings → Trackpad, off by default) — the edges and
+  corners of the trackpad become controls:
+  - slide up or down the right edge for volume, the left edge for display
+    brightness, sideways along the top edge for the keyboard light, and swipe
+    along the bottom edge to skip to the next or previous track. Each edge can
+    do any of these, or nothing,
+  - double-tap a corner for Mission Control, app windows, show desktop, Apps,
+    Spotlight, mute, play/pause, next or previous track, lock screen, sleep
+    display, a screenshot or an app you pick. Double-tapping the bottom edge
+    can play or pause,
+  - a live map of the trackpad in settings shows what each edge does, its
+    current level and your finger while you touch the trackpad. Click an edge
+    or a corner to change it, or pick it in the Edges and Corners lists below
+    the map. Set any of them to None to keep, for example, only brightness,
+  - corner double-taps need Accessibility (without it a double-tap would also
+    click under the pointer). Edge slides work without it,
+  - haptic ticks (off / light / medium / strong), sensitivity, edge width,
+    precise sliding (quarter steps; or hold ⇧⌥ while sliding), active area of
+    the side edges, require fn or ⌥, keep the pointer still while sliding,
+  - normal clicks, taps and scrolling keep working: only a one-finger slide
+    that starts at an edge counts, a second finger cancels it, and the click of
+    a tap in a corner waits about 0.3 s in case a second tap follows,
+  - with Accessibility it presses the real media keys (macOS shows its own
+    volume and brightness display, ⇧⌥ gives quarter steps), keeps the pointer
+    still and swallows the click of a corner double-tap. Without it, volume
+    and brightness are set directly and media keys don't work. Touches come
+    from the system multitouch framework and cost nothing while no finger is on
+    the trackpad. Debug log: `defaults write com.matejkrcek.notchoverlay
+    trackpadDebug -bool true` → `~/.claude/vibe-trackpad-debug.txt`.
 - **Weather on the desktop** (Settings → Weather, off by default) — snow,
   autumn leaves, rain or cherry blossom over the whole screen, drawn with
   Metal in a click-through overlay:
