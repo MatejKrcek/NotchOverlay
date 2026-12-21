@@ -20,7 +20,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// Sekce v levém panelu.
     enum Pane: String, CaseIterable {
-        case general, island, trackpad, accounts, usage, weather
+        case general, island, trackpad, accounts, usage, weather, brainstorm
 
         var title: String {
             switch self {
@@ -30,6 +30,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             case .accounts: return "Accounts"
             case .usage: return "Usage"
             case .weather: return "Weather"
+            case .brainstorm: return "Brainstorm"
             }
         }
         var symbol: String {
@@ -40,6 +41,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             case .accounts: return "person.crop.circle.fill"
             case .usage: return "chart.bar.fill"
             case .weather: return "cloud.snow.fill"
+            case .brainstorm: return "brain.head.profile"
             }
         }
         var color: NSColor {
@@ -50,6 +52,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             case .accounts: return AccountBadge.tint
             case .usage: return .systemGreen
             case .weather: return .systemTeal
+            case .brainstorm: return .systemPink
             }
         }
     }
@@ -268,6 +271,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             case .accounts: buildAccounts(form)
             case .usage: buildUsage(form)
             case .weather: buildWeather(form)
+            case .brainstorm: buildBrainstorm(form)
             }
             scroll.documentView = form.finish(minHeight: scroll.contentSize.height)
             root.addSubview(scroll)
@@ -1533,5 +1537,91 @@ private final class SettingsForm {
 
     static func height(of label: NSTextField, width: CGFloat) -> CGFloat {
         ceil(label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height ?? 14)
+    }
+}
+
+// MARK: - Brainstorm
+
+extension MainWindowController {
+    fileprivate func buildBrainstorm(_ f: SettingsForm) {
+        BrainstormEditMenu.install()   // ⌘V do pole s klíčem
+        let hasKey = BrainstormKey.current != nil
+        f.title("Brainstorm", subtitle: "Talk out loud and watch your thoughts grow into a mind map.")
+
+        f.group("Session")
+        f.row("New brainstorm", detail: "Starts an empty map. The previous one stays in the history.",
+              control: f.button("New", target: self, action: #selector(brainstormNew(_:))))
+        f.row("Open brainstorm", detail: "Continue with your last map.",
+              control: f.button("Open", target: self, action: #selector(brainstormOpen(_:))))
+        f.endGroup()
+
+        f.group("OpenAI API key")
+        let box = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 1, width: 206, height: 22))
+        field.placeholderString = hasKey ? "Paste a new key to replace it" : "sk-…"
+        field.target = self
+        field.action = #selector(brainstormSaveKey(_:))
+        let save = f.button("Save", target: self, action: #selector(brainstormSaveKey(_:)))
+        save.frame.origin = NSPoint(x: 214, y: 0)
+        box.addSubview(field)
+        box.addSubview(save)
+        box.frame.size.width = save.frame.maxX
+        f.row("API key", detail: hasKey ? "Saved in your Keychain."
+                : "Needed for transcription and the map. Create one at platform.openai.com.",
+              control: box)
+        if hasKey {
+            f.row("Remove key", detail: "Deletes the key from your Keychain.",
+                  control: f.button("Remove", target: self, action: #selector(brainstormRemoveKey(_:))))
+        }
+        f.endGroup()
+        f.note("Your speech goes only to OpenAI and is billed to your own key. Maps stay on this Mac.")
+
+        f.group("Maps")
+        f.row("Maps folder", detail: "Your maps and their history.",
+              control: f.button("Show in Finder", target: self, action: #selector(brainstormShowFolder(_:))))
+        f.endGroup()
+    }
+
+    @objc fileprivate func brainstormNew(_ sender: NSButton) {
+        BrainstormWindowController.shared.present(newSession: true)
+    }
+
+    @objc fileprivate func brainstormOpen(_ sender: NSButton) {
+        BrainstormWindowController.shared.present()
+    }
+
+    @objc fileprivate func brainstormSaveKey(_ sender: NSControl) {
+        let field = sender as? NSSecureTextField
+            ?? sender.superview?.subviews.compactMap { $0 as? NSSecureTextField }.first
+        let key = field?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard BrainstormKey.looksValid(key) else {
+            brainstormAlert("That doesn't look like an OpenAI API key.",
+                            "An API key starts with sk-. Create one at platform.openai.com → API keys.")
+            return
+        }
+        guard BrainstormKey.save(key) else {
+            brainstormAlert("Couldn't save the key to Keychain.", "Try again, or check that Keychain is unlocked.")
+            return
+        }
+        field?.stringValue = ""
+        rebuild()
+    }
+
+    @objc fileprivate func brainstormRemoveKey(_ sender: NSButton) {
+        BrainstormKey.remove()
+        rebuild()
+    }
+
+    @objc fileprivate func brainstormShowFolder(_ sender: NSButton) {
+        let dir = BrainstormServer.defaultDataDir
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    private func brainstormAlert(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        if let window { a.beginSheetModal(for: window) } else { a.runModal() }
     }
 }

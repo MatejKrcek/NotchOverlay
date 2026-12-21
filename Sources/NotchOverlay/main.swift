@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainWindowController.shared.snapshotWindow(to: CommandLine.arguments[i + 1]) { exit(0) }
             return
         }
+        // Vývojářská pomůcka: jen Brainstorm (server, případně okno), nic dalšího nespouští.
+        if BrainstormDev.handle(CommandLine.arguments) { return }
         LaunchAtLogin.repairPathIfNeeded()
 
         CodexQuota.onChange = { [weak self] in

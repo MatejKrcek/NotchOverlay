@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brainstorm</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12L4.5 5.5M12 12l7.5-6M12 12l0 8' stroke='%2366687a' stroke-width='1.6'/%3E%3Ccircle cx='12' cy='12' r='5' fill='%231d1e20'/%3E%3Ccircle cx='4.5' cy='5.5' r='3' fill='%232f6fed'/%3E%3Ccircle cx='19.5' cy='6' r='3' fill='%23f2711c'/%3E%3Ccircle cx='12' cy='20.5' r='3' fill='%232f9e64'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<script>/* zvolené pozadí hned, ať stránka neproblikne */ try { const b = localStorage.getItem('brainstorm-bg'); if (b === 'white' || b === 'black') document.documentElement.dataset.bg = b; } catch {}</script>
+</head>
+<body>
+
+<main id="stage" aria-label="Mind map">
+  <div id="world">
+    <svg id="edges" aria-hidden="true">
+      <defs>
+        <marker id="mk-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ink" d="M0,0 L10,5 L0,10 z"/></marker>
+        <marker id="mk-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-muted" d="M0,0 L10,5 L0,10 z"/></marker>
+        <marker id="mk-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-accent" d="M0,0 L10,5 L0,10 z"/></marker>
+      </defs>
+      <g id="edgeg"><g id="treeg"></g><g id="linkg"></g><path id="ghost" d=""/></g>
+    </svg>
+    <div id="nodes"></div>
+    <div id="labels"></div>
+  </div>
+
+  <div id="empty">
+    <svg class="mini" viewBox="0 0 360 170" aria-hidden="true">
+      <g class="e"><path d="M180 85L82 48M180 85L88 128M180 85L280 52M180 85L276 124"/><path d="M82 48L28 22M82 48L22 66M276 124L334 108M276 124L322 158M280 52L338 30"/></g>
+      <circle class="r" cx="180" cy="85" r="38"/><text class="rt" x="180" y="90">Topic</text>
+      <circle class="b1" cx="82" cy="48" r="20"/><circle class="b2" cx="88" cy="128" r="20"/><circle class="b3" cx="280" cy="52" r="20"/><circle class="b4" cx="276" cy="124" r="20"/>
+      <circle class="l1" cx="28" cy="22" r="11"/><circle class="l1" cx="22" cy="66" r="11"/><circle class="l4" cx="334" cy="108" r="11"/><circle class="l4" cx="322" cy="158" r="11"/><circle class="l3" cx="338" cy="30" r="11"/>
+    </svg>
+    <h2>Talk, and watch your thoughts grow into a map.</h2>
+    <p>Turn on the microphone below and think out loud. Your main topic appears in the middle, with branches and short keywords around it. Questions and other angles show up at the bottom right.</p>
+    <p class="small">You can draw too: the left bar has a sticky note, text, circle, rectangle and line. Tab adds a branch, double-click edits text.</p>
+  </div>
+</main>
+
+<nav id="tools" class="pill" aria-label="Tools">
+  <button type="button" data-tool="select" title="Select and move (V)" aria-label="Select and move"><svg viewBox="0 0 24 24"><path class="fill" d="M6 3.5l12.5 9-5.6 1.1 3.1 6.3-2.5 1.2-3.1-6.3L6 18.6z"/></svg></button>
+  <button type="button" data-tool="sticky" title="Sticky note (N)" aria-label="Sticky note"><svg viewBox="0 0 24 24"><path d="M4.5 4.5h15v10l-5 5h-10z"/><path d="M14.5 19.5v-5h5"/></svg></button>
+  <button type="button" data-tool="text" title="Text (T)" aria-label="Text"><svg viewBox="0 0 24 24"><path d="M5 7V4.5h14V7M12 4.5v15M9 19.5h6"/></svg></button>
+  <button type="button" data-tool="circle" title="Circle (O)" aria-label="Circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
+  <button type="button" data-tool="rect" title="Rectangle (R)" aria-label="Rectangle"><svg viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/></svg></button>
+  <button type="button" data-tool="line" title="Line: drag from one object to another (L)" aria-label="Line"><svg viewBox="0 0 24 24"><path d="M5 19L18.5 5.5M18.5 5.5h-6M18.5 5.5v6"/></svg></button>
+</nav>
+
+<header id="top">
+  <div class="pill" id="titlebar">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path class="lw" d="M12 12L4.5 5.5M12 12l7.5-6M12 12v8"/><circle class="l0" cx="12" cy="12" r="5"/><circle class="l1" cx="4.5" cy="5.5" r="3"/><circle class="l2" cx="19.5" cy="6" r="3"/><circle class="l3" cx="12" cy="20.5" r="3"/></svg>
+    <h1 id="title" contenteditable="plaintext-only" spellcheck="false" data-ph="New map"></h1>
+  </div>
+  <nav class="pill" id="actions" aria-label="Map controls">
+    <button id="undo" type="button" title="Undo (⌘Z)">Undo</button>
+    <button id="tidy" type="button" title="Put moved circles back in their automatic places">Tidy up</button>
+    <span class="sep"></span>
+    <button id="zout" type="button" aria-label="Zoom out">−</button>
+    <button id="zoom" type="button" title="Show the whole map (⌘0)">100 %</button>
+    <button id="zin" type="button" aria-label="Zoom in">+</button>
+    <span class="sep"></span>
+    <button id="transcriptbtn" type="button" title="Show everything you said">Transcript</button>
+    <button id="copy" type="button" title="Copy the map as text">Copy</button>
+    <button id="export" type="button" title="Download a summary, the map and the full transcript as Markdown">Export .md</button>
+    <button id="bg" type="button" aria-haspopup="true" title="Background color">Background</button>
+    <button id="boards" type="button" aria-haspopup="true">Boards</button>
+  </nav>
+</header>
+
+<div id="boardsmenu" class="panel" hidden>
+  <button id="newboard" type="button" class="primary">New empty map</button>
+  <p class="small">The current map is saved to the history.</p>
+  <button id="rebuild" type="button" class="wide">Rebuild the map from the whole transcript</button>
+  <ul id="archive"></ul>
+</div>
+
+<div id="bgmenu" class="panel" role="menu" aria-label="Background" hidden>
+  <h2>Background</h2>
+  <button type="button" role="menuitemradio" data-bg="white"><span class="sw white"></span>White</button>
+  <button type="button" role="menuitemradio" data-bg="black"><span class="sw black"></span>Black</button>
+  <button type="button" role="menuitemradio" data-bg="auto"><span class="sw auto"></span>Match system</button>
+</div>
+
+<div id="seltool" class="pill" hidden>
+  <div class="forNode">
+    <button type="button" id="colorbtn" class="swatch" title="Color" aria-label="Color"><span></span></button>
+    <button type="button" id="smaller" title="Smaller text" aria-label="Smaller text">A<small>−</small></button>
+    <button type="button" id="bigger" title="Bigger text" aria-label="Bigger text">A<small>+</small></button>
+    <span class="sep"></span>
+    <div class="shapes">
+      <button type="button" data-shape="circle" title="Circle" aria-label="Circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/></svg></button>
+      <button type="button" data-shape="sticky" title="Sticky note" aria-label="Sticky note"><svg viewBox="0 0 24 24"><path d="M5 5h14v9.5l-4.5 4.5H5z"/></svg></button>
+      <button type="button" data-shape="rect" title="Rectangle" aria-label="Rectangle"><svg viewBox="0 0 24 24"><rect x="3.5" y="7" width="17" height="10" rx="2.5"/></svg></button>
+      <button type="button" data-shape="text" title="Text only" aria-label="Text only"><svg viewBox="0 0 24 24"><path d="M6 7.5V5.5h12v2M12 5.5v13M9.5 18.5h5"/></svg></button>
+      <span class="sep"></span>
+    </div>
+    <button type="button" id="addchild" title="Add a branch (Tab)">+ Branch</button>
+    <button type="button" id="linkbtn" title="Then click the object the line goes to">Connect</button>
+  </div>
+  <div class="forLink">
+    <button type="button" id="flip">Flip</button>
+    <button type="button" id="relabel">Label</button>
+  </div>
+  <button type="button" id="del" class="danger">Delete</button>
+  <div id="palette" class="pill" hidden></div>
+</div>
+
+<aside id="coach" class="panel" aria-live="polite">
+  <div class="head">
+    <h2>Perspectives and questions</h2>
+    <span id="coachcount"></span>
+    <button id="coachnew" type="button" title="Drop these and come up with new ones">Refresh</button>
+    <button id="coachfold" type="button" aria-label="Collapse the panel">–</button>
+  </div>
+  <div id="coachbody">
+    <p class="small" id="coachempty">Talk for a while and cards with new angles and questions for you show up here.</p>
+    <div id="deck"></div>
+    <p class="small" id="deckhint" hidden>Drag left to skip, right to mark as done.</p>
+  </div>
+</aside>
+
+<footer id="dock" class="pill">
+  <button id="mic" type="button" aria-label="Turn on the microphone" title="Microphone (M)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+  </button>
+  <div id="live">
+    <div id="livenow" class="ph">Turn on the microphone and think out loud.</div>
+    <div id="livemeta">Microphone is off</div>
+  </div>
+</footer>
+
+<aside id="drawer" class="panel" hidden>
+  <div class="head">
+    <h2>Transcript</h2>
+    <button id="copytr" type="button">Copy</button>
+    <button id="closetr" type="button" aria-label="Close the transcript">×</button>
+  </div>
+  <ol id="turns"></ol>
+</aside>
+
+<div id="keymodal" hidden>
+  <form id="keyform" class="panel">
+    <h2>OpenAI API key</h2>
+    <p>Your speech goes to OpenAI for transcription and for sorting your thoughts, billed to your own key. The key is stored only in this Mac's Keychain. You can change it in NotchOverlay Settings → Brainstorm.</p>
+    <input id="key" type="password" placeholder="sk-…" autocomplete="off" aria-label="OpenAI API key">
+    <div class="row"><button type="submit" class="primary">Save key</button><span id="keyerr" class="err"></span></div>
+  </form>
+</div>
+
+<div id="toast" role="status"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

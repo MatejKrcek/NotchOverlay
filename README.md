@@ -106,6 +106,9 @@ until your next login, or until you open it again if Open at login is off).
 ./bin/NotchOverlay  # run it for a spin
 # trackpad gesture tests (synthetic touches, no trackpad needed)
 swiftc -target arm64-apple-macos13.0 Sources/NotchOverlay/[A-Z]*.swift Tests/TrackpadTests.swift -o bin/TrackpadTests && bin/TrackpadTests
+# Brainstorm only (no island, accounts or quotas) on a test port and data folder;
+# the key comes from OPENAI_API_KEY and stays in memory
+./bin/NotchOverlay --brainstorm-test 5189 /tmp/brainstorm-test [--window]
 ```
 
 ## Features
@@ -239,6 +242,35 @@ Got more than one Claude account, plus Codex? Keep working when one hits its lim
   appears next to the notch and in the menu bar when Claude is selected.
   The island shows the accounts under your agents. Turn off **Show all accounts**
   to see only the active Claude account.
+
+## Brainstorm
+
+Think out loud and watch a mind map grow. Menu bar → **New Brainstorm** (or
+Settings → Brainstorm → **New**) opens a window. Talk, and each sentence becomes
+a short label in a tree of circles around your topic: options under one circle,
+criteria under another, a dashed arrow only for a dependency you state. Cards in
+the bottom right suggest perspectives and questions to ask yourself.
+
+The map draws while you are still talking: your first words show in the middle
+right away, and labels appear every few words. When the sentence ends, the map
+is tidied up from the whole sentence. This sends more requests to OpenAI than
+drawing once per sentence.
+
+- **Your own OpenAI key**: Settings → Brainstorm → API key. It is stored in your
+  Keychain (item `NotchOverlay-openai-api-key`) and never reaches the page.
+  Speech is transcribed by OpenAI (`gpt-live-transcribe`); the map, the cards and
+  the summary come from the Responses API. Everything is billed to your key.
+- **Edit it like a whiteboard**: sticky notes, text, circles, rectangles and
+  lines from the left toolbar. Drag a circle and its branch moves with it; drop
+  it on another circle to move it there. Color, text size and shape are in the
+  bar above the selection. What you write, color or move yourself, the AI leaves alone.
+- **Background**: white, black, or follow the system (*Background*).
+- **Export**: a Markdown file with a summary, the map and the full transcript.
+- **History**: *Boards* lists earlier maps. New Brainstorm moves the current map there.
+- The page is in English. The map, the question cards and the summary follow the language you speak: English, or Czech when you speak mostly Czech. Mixed speech gives English.
+- Maps are saved in `~/Library/Application Support/NotchOverlay/Brainstorm`.
+  To remove everything, delete that folder and the Keychain item.
+- macOS asks for the microphone once. Ad-hoc signed builds may ask again after an update.
 
 ## Data sources
 

@@ -101,6 +101,11 @@ final class MenuBarController: NSObject {
         menu.addItem(info)
         infoItem = info
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "New Brainstorm", action: #selector(newBrainstorm), keyEquivalent: ""))
+        menu.items.last?.target = self
+        menu.addItem(NSMenuItem(title: "Open Brainstorm", action: #selector(openBrainstorm), keyEquivalent: ""))
+        menu.items.last?.target = self
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ""))
         menu.items.last?.target = self
         return menu
@@ -109,6 +114,9 @@ final class MenuBarController: NSObject {
     @objc private func openSettings() {
         MainWindowController.shared.present()
     }
+
+    @objc private func newBrainstorm() { BrainstormWindowController.shared.present(newSession: true) }
+    @objc private func openBrainstorm() { BrainstormWindowController.shared.present() }
 }
 
 /// Stav Claude se aktualizuje i při zobrazení Codexu. Nikdy nemíchat údaje obou účtů.

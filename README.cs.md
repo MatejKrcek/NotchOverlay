@@ -106,6 +106,9 @@ login vypnutý).
 ./bin/NotchOverlay  # spuštění na zkoušku
 # testy gest trackpadu (syntetické doteky, trackpad není potřeba)
 swiftc -target arm64-apple-macos13.0 Sources/NotchOverlay/[A-Z]*.swift Tests/TrackpadTests.swift -o bin/TrackpadTests && bin/TrackpadTests
+# jen Brainstorm (bez islandu, účtů a kvót) na testovacím portu a složce dat;
+# klíč se vezme z OPENAI_API_KEY a zůstane jen v paměti
+./bin/NotchOverlay --brainstorm-test 5189 /tmp/brainstorm-test [--window]
 ```
 
 ## Funkce
@@ -233,6 +236,34 @@ Máš víc Claude účtů a k tomu Codex? Když jeden narazí na limit, pracuje�
   Účet, ze kterého Claude Code právě čerpá, má štítek **IN USE**. Jeho využití
   vidíš vedle notche a při volbě Claude i v menu baru. Island ukáže účty pod agenty.
   Po vypnutí **Show all accounts** uvidíš jen aktivní účet Claude.
+
+## Brainstorm
+
+Přemýšlej nahlas a sleduj, jak roste myšlenková mapa. Menu bar → **New Brainstorm**
+(nebo Nastavení → Brainstorm → **New**) otevře okno. Mluvíš a z každé věty je krátké
+heslo ve stromu koleček kolem tématu: varianty pod jedním kolečkem, kritéria pod
+druhým, přerušovaná šipka jen u závislosti, kterou řekneš. Karty vpravo dole
+nabízejí perspektivy a otázky, které si položit.
+
+Mapa se kreslí už během mluvení: první slova se hned ukážou uprostřed a hesla
+přibývají po několika slovech. Když větu dořekneš, mapa se podle celé věty doladí.
+Do OpenAI tak jde víc dotazů než při kreslení jednou za větu.
+
+- **Vlastní OpenAI klíč**: Nastavení → Brainstorm → API key. Uloží se do Klíčenky
+  (položka `NotchOverlay-openai-api-key`) a do stránky se nikdy nedostane. Řeč
+  přepisuje OpenAI (`gpt-live-transcribe`), mapu, karty a shrnutí dělá Responses API.
+  Všechno se platí z tvého klíče.
+- **Úpravy jako na tabuli**: lístečky, text, kolečka, obdélníky a čáry z panelu
+  vlevo. Přetažené kolečko si veze svou větev; puštěné na jiné kolečko se pod něj
+  přesune. Barva, velikost písma a tvar jsou v liště nad výběrem. Co napíšeš,
+  obarvíš nebo posuneš sám, AI nepřepíše.
+- **Pozadí**: bílé, černé, nebo podle systému (tlačítko *Background*).
+- **Export**: Markdown se shrnutím, mapou a celým přepisem.
+- **Historie**: *Boards* ukážou dřívější mapy. New Brainstorm tam přesune tu současnou.
+- Stránka je anglicky. Mapa, karty s otázkami i shrnutí jsou v jazyce, kterým mluvíš: anglicky, nebo česky, když mluvíš převážně česky. Při mixu obou jazyků anglicky.
+- Mapy jsou v `~/Library/Application Support/NotchOverlay/Brainstorm`. Úplné
+  odstranění = smazat tuhle složku a položku v Klíčence.
+- macOS se na mikrofon zeptá jednou. Ad-hoc podepsaná verze se může po updatu zeptat znovu.
 
 ## Zdroje dat
 

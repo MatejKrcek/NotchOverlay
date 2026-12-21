@@ -13,6 +13,8 @@ APP="$DIST/NotchOverlay.app"
 rm -rf "$DIST" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp bin/NotchOverlay "$APP/Contents/MacOS/NotchOverlay"
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# Brainstorm: stránka s myšlenkovou mapou (servíruje ji appka na 127.0.0.1)
+cp -R Brainstorm "$APP/Contents/Resources/Brainstorm"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +31,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>Brainstorm turns what you say into a mind map.</string>
 </dict>
 </plist>
 EOF
